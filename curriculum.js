@@ -158,6 +158,15 @@
   R({ id: 'ref:load', anchor: 'load', week: 10, prio: '심화', studyMin: 45, prereq: ['ref:cycle'], title: '참고 · 냉장·냉동실 부하계산 엑셀',
     why: '창고 크기·단열·물건에 따라 냉동기 용량이 왜 달라지는지 숫자로 봅니다. 장비 크기를 고르는 이유를 이해하는 심화 자료입니다.' });
 
+  // ── 시퀀스 회로 실습 (sequence.html) — 제어반 부품·기초 회로·우리 설비 회로를 화면에서 직접 이어 보고 켜 본다 (2026-12-02)
+  var S = function (o) { add(Object.assign({ page: 'sequence.html', ko: 0, roles: ['tech'], topics: ['elec'], prio: '권장' }, o)); };
+  S({ id: 'seq:parts', anchor: 'parts', week: 3, studyMin: 20, q: 0, prereq: ['p1:day2'], title: '시퀀스 회로 · 부품 알기',
+    why: '제어반을 열었을 때 무엇이 접점이고 무엇이 부하인지 알아봐야 회로도가 읽힙니다.' });
+  S({ id: 'seq:basic', anchor: 'basic', week: 3, studyMin: 60, q: 0, prereq: ['seq:parts'], title: '시퀀스 회로 · 기초 회로 잇기',
+    why: '자기유지와 인터록을 한 번 직접 이어 보면, 처음 보는 제어반 회로도에서도 같은 꼴이 눈에 들어옵니다.' });
+  S({ id: 'seq:equip', anchor: 'equip', week: 4, studyMin: 30, q: 0, prereq: ['seq:basic'], title: '시퀀스 회로 · 우리 설비 회로 읽기',
+    why: '전기가 어디까지 오고 어디서 끊겼는지 따라가는 것이 전기 고장 진단의 전부입니다. 화면에서 먼저 연습합니다.' });
+
   // ── 시공·제품 (products.html) — 단가 라이브러리 제품군·치수·등급·급배수 규칙 + 기술 교재 7장. 가격은 넣지 않는다
   var P = function (o) { add(Object.assign({ page: 'products.html', roles: ['tech', 'office'], topics: ['open'] }, o)); };
   P({ id: 'prod:map', anchor: 'map', week: 2, prio: '필수', ko: 438, title: '시공·제품 · 제품군 지도',

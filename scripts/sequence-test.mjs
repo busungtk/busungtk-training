@@ -363,5 +363,303 @@ BAD_BOARDS.forEach(([name, board, idx, msg]) => {
   t('진리표: 통과 ⇔ 직접 잰 진리표가 기대값과 같음(모든 판)', disagree === 0 && passed === directOk);
 }
 
+// ===== 2026-12-03 냉동 시퀀스(정본 13 · 14절) =====
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const WI = Object.fromEntries(D.walkin.map(w => [w.id, w]));
+
+// (엔진 1) out 접점은 컨트롤러에 전원이 있을 때만 닫힌다
+{
+  const dev = {
+    NFB: { kind: 'switch', 'default': true },
+    TIC: { kind: 'ctrl', tag: 'TIC', label: '컨트롤러' },
+    C: { kind: 'out', ctrl: 'TIC', tag: 'C', label: '출력' },
+    L: { kind: 'lamp', label: '램프', color: 'green' }
+  };
+  const lay = { feed: [], rungs: [{ slots: [{ c: 'NFB:a', p: null }], loads: ['TIC'] }, { slots: [{ c: 'C:a', p: null }], loads: ['L'] }] };
+  const st = S.initState(dev, {});
+  st.inputs.C = true;
+  const first = S.scan(lay, dev, st, null);
+  t('out: 컨트롤러 코일이 서기 전 첫 걸음에는 출력 접점이 열려 있다', first.on.L === false && first.on.TIC === true && first.active.C === false);
+  const r1 = S.settle(lay, dev, st, null);
+  t('out: 컨트롤러에 전원이 있으면 출력이 켜지면 부하가 켜진다', r1.on.L === true && r1.active.C === true && st.coil.TIC === true);
+  const r2 = S.apply(lay, dev, st, ['off', 'NFB'], null);
+  t('out: 컨트롤러 전원을 끊으면 출력 접점이 열린다(출력 입력값은 켜진 채)', r2.on.L === false && st.inputs.C === true && r2.active.C === false);
+  const st2 = S.initState(dev, {});
+  st2.inputs.NFB = false; st2.inputs.C = true;
+  t('out: 처음부터 컨트롤러 전원이 없으면 출력을 켜도 부하가 안 켜진다', S.settle(lay, dev, st2, null).on.L === false);
+  const r3 = S.apply(lay, dev, st2, ['on', 'NFB'], null);
+  t('out: 컨트롤러 전원이 들어오면 켜 둔 출력이 닫힌다', r3.on.L === true);
+  const stf = S.initState(dev, {});
+  stf.inputs.C = true;
+  t('out: open 고장이면 컨트롤러에 전원이 있어도 열려 있다', S.settle(lay, dev, stf, [{ dev: 'C', mode: 'open' }]).on.L === false);
+}
+
+// (엔진 2) cleanBoard — out:b · 셋째 인자 한도 · 새 부하 종류
+{
+  const dev = {
+    NFB: { kind: 'switch' },
+    TIC: { kind: 'ctrl', tag: 'TIC', label: '컨트롤러' },
+    C: { kind: 'out', ctrl: 'TIC' },
+    V: { kind: 'valve' }, B: { kind: 'buzzer' }, U: { kind: 'unit' },
+    L1: { kind: 'lamp' }, L2: { kind: 'lamp' }, L3: { kind: 'lamp' }
+  };
+  const board = {
+    feed: ['NFB:a', 'C:b', 'V:a'],
+    rungs: [{ slots: [{ c: 'C:b', p: 'C:a' }, { c: 'U:a', p: null }, { c: 'NFB:b', p: null }], loads: ['TIC', 'V', 'B', 'U'] }]
+  };
+  const cb = S.cleanBoard(board, dev);
+  t('cleanBoard: out 의 b접점과 새 부하 종류의 접점을 버린다', cb.feed.join() === 'NFB:a');
+  t('cleanBoard: out:b 가 빠지고 p 의 out:a 가 칸으로 올라온다', cb.rungs[0].slots.length === 2 && cb.rungs[0].slots[0].c === 'C:a' && cb.rungs[0].slots[0].p === null && cb.rungs[0].slots[1].c === 'NFB:b');
+  t('cleanBoard: ctrl · valve · buzzer · unit 이 부하 자리에 남는다', cb.rungs[0].loads.join() === 'TIC,V,B,U');
+  t('cleanBoard: out 은 부하 자리에 못 놓는다', S.cleanBoard({ feed: [], rungs: [{ slots: [], loads: ['C', 'L1'] }] }, dev).rungs[0].loads.join() === 'L1');
+  const lim = { feed: 1, rungs: 2, slots: 1, loads: 2 };
+  const wide = { feed: ['NFB:a', 'NFB:b'], rungs: [
+    { slots: [{ c: 'NFB:a', p: null }, { c: 'NFB:b', p: null }], loads: ['L1', 'L2', 'L3'] },
+    { slots: [], loads: ['V'] }, { slots: [], loads: ['B'] }] };
+  const cw = S.cleanBoard(wide, dev, lim);
+  t('cleanBoard: 셋째 인자 한도를 지킨다(feed 1 · rungs 2 · slots 1 · loads 2)',
+    cw.feed.length === 1 && cw.rungs.length === 2 && cw.rungs[0].slots.length === 1 && cw.rungs[0].loads.join() === 'L1,L2');
+  t('cleanBoard: 셋째 인자가 없으면 지금처럼 LIMITS(feed 3)', S.cleanBoard({ feed: ['NFB:a', 'NFB:b', 'NFB:a', 'NFB:b'], rungs: [] }, dev).feed.length === 3);
+  t('LOAD_KINDS: 접점 없는 부하 7종', Object.keys(S.LOAD_KINDS).sort().join() === 'buzzer,ctrl,heater,lamp,motor,unit,valve');
+}
+
+// (runTable) 도구
+function stageTask(w, k, spy) {
+  let inputs = [], loads = [];
+  for (let i = 0; i <= k; i++) { inputs = inputs.concat(w.stages[i].inputs); loads = loads.concat(w.stages[i].loads); }
+  const st = w.stages[k];
+  return { devices: w.devices, env: w.env, inputs, loads, explain: st.explain, expect: spy ? (v) => { spy(v); return st.expect(v); } : st.expect };
+}
+const RUNG_STAGE = {
+  cs: [2, 1, 1, 1, 1, 1, 2, 2, 3, 3],
+  ds: [1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3]
+};
+function cut(w, k) {  // 모범 판을 단계 k(1~3)까지만 남긴다
+  const lay = clone(w.layout);
+  lay.rungs = lay.rungs.filter((_, i) => RUNG_STAGE[w.id][i] <= k);
+  return lay;
+}
+function grayV(w, inputs, i) {  // 처음 상태에서 비트가 선 입력을 뒤집은 v
+  const g = i ^ (i >> 1);
+  const init = S.initState(w.devices, w.env);
+  const v = {};
+  inputs.forEach((id, k) => {
+    const d = w.devices[id];
+    const base = d.kind === 'sensor' ? init.env[d.cond] === true : d.kind === 'trip' ? false : init.inputs[id] === true;
+    v[id] = ((g >> k) & 1) ? !base : base;
+  });
+  return v;
+}
+
+// (runTable 1) 상태를 정확히 2^n 번, 한 번에 입력 하나씩 바꾸며 모두 지난다
+for (const [id, k, n] of [['cs', 0, 7], ['cs', 1, 9], ['cs', 2, 12], ['ds', 0, 8], ['ds', 1, 12]]) {
+  const w = WI[id];
+  const seen = [];
+  const res = S.runTable(stageTask(w, k, (v) => seen.push(clone(v))), cut(w, k + 1));
+  const keys = Object.keys(seen[0]);
+  const distinct = new Set(seen.map(v => keys.map(x => v[x] ? 1 : 0).join(''))).size;
+  const oneStep = seen.every((v, i) => i === 0 || keys.filter(x => v[x] !== seen[i - 1][x]).length === 1);
+  t('runTable: ' + id + ' 단계 ' + (k + 1) + ' 상태 정확히 2^' + n + ' = ' + (1 << n) + '번, 모두 다르고 한 번에 입력 하나만 바뀜',
+    res.pass === true && seen.length === (1 << n) && distinct === (1 << n) && oneStep);
+}
+
+// (runTable 2) 처음 어긋난 상태에서 멈추고 v 가 그 상태다
+{
+  const w = WI.cs;
+  const bad = clone(w.layout);
+  bad.rungs[7].slots[3].c = 'FHPC:b';
+  const task3 = stageTask(w, 2, null);
+  const seen = [];
+  const res = S.runTable(Object.assign({}, task3, { expect: (v) => { seen.push(1); return w.stages[2].expect(v); } }), bad);
+  t('runTable: 어긋난 판은 pass false, 그 상태에서 멈춤(견준 상태 수 = at + 1)', res.pass === false && seen.length === res.at + 1 && res.at === 252);
+  const want = grayV(w, task3.inputs, res.at);
+  t('runTable: 결과의 v 가 그 상태(그레이 코드로 따로 계산한 값)와 같다', task3.inputs.every(x => res.v[x] === want[x]));
+  t('runTable: 결과의 message 는 explain 이 고른 문장', res.message === w.stages[2].explain('CF52', false, res.v));
+  // 그 앞 상태는 모두 맞았다 — 같은 판을 at 번째 앞까지만 지나며 확인
+  const runner = S.tableRunner(task3, bad);
+  const early = runner.step(res.at);
+  t('tableRunner: step(n) 은 아직이면 null, 어긋난 상태에 닿으면 결과', early === null && runner.step(1).at === res.at);
+  t('tableRunner: 끝난 뒤 step 은 같은 결과를 돌려준다', runner.step(5).at === res.at);
+  const ok = S.tableRunner(stageTask(w, 0, null), cut(w, 1));
+  t('tableRunner: 128가지 판은 step(100) 은 null, 이어 step(100) 은 통과', ok.step(100) === null && ok.step(100).pass === true);
+}
+
+// (runTable 3) 떨리는 판은 떨림 문장
+{
+  const dev = { SW: { kind: 'switch' }, R: { kind: 'relay', label: '릴레이', tag: 'R' } };
+  const lay = { feed: [], rungs: [{ slots: [{ c: 'SW:a', p: null }, { c: 'R:b', p: null }], loads: ['R'] }] };
+  const task = { devices: dev, env: {}, inputs: ['SW'], loads: ['R'], expect: (v) => ({ R: v.SW }), explain: () => '다른 문장' };
+  const r = S.runTable(task, lay);
+  t('runTable: 떨리는 판은 떨림 문장과 unstable', r.pass === false && r.unstable === true && r.message === S.UNSTABLE_MSG && r.at === 1);
+  const lay2 = { feed: [], rungs: [{ slots: [{ c: 'SW:a', p: null }], loads: ['R'] }] };
+  t('runTable: 맞는 판은 통과(입력 1개 = 2가지)', S.runTable(task, lay2).pass === true);
+}
+
+// (자료) 모양
+t('자료: walkin 2 (cs · ds)', D.walkin.length === 2 && D.walkin[0].id === 'cs' && D.walkin[1].id === 'ds');
+for (const w of D.walkin) {
+  t('자료: ' + w.id + ' 미검수 · 단계 3개 · 제목 · 초안 문구 · 출처', w.verified === false && w.verifiedAt === null && w.stages.length === 3 && !!w.title && !!w.variant && !!w.draftNote && !!w.source);
+  t('자료: ' + w.id + ' limits 한도(feed 3 · slots 6 · loads 4 · rungs ' + (w.id === 'cs' ? 10 : 14) + ')',
+    w.limits.feed === 3 && w.limits.slots === 6 && w.limits.loads === 4 && w.limits.rungs === (w.id === 'cs' ? 10 : 14));
+  t('자료: ' + w.id + ' 모범 판이 한도 안(줄 수 · 칸 수 · 부하 수)와 cleanBoard 를 거쳐도 그대로',
+    JSON.stringify(S.cleanBoard(w.layout, w.devices, w.limits)) === JSON.stringify(w.layout));
+  const allContacts = [].concat(...w.stages.map(s => s.contacts)), allLoads = [].concat(...w.stages.map(s => s.loads)), allInputs = [].concat(...w.stages.map(s => s.inputs));
+  const ids = Object.keys(w.devices);
+  t('자료: ' + w.id + ' 단계의 contacts · loads · inputs 가 겹치지 않고 부품에 있음',
+    new Set(allContacts).size === allContacts.length && new Set(allLoads).size === allLoads.length && new Set(allInputs).size === allInputs.length &&
+    allContacts.every(c => w.devices[S.parseContact(c).dev]) && allLoads.every(l => w.devices[l]) && allInputs.every(i => w.devices[i]));
+  t('자료: ' + w.id + ' 모든 부품에 tag · label, 램프 색, out 은 ctrl 이 있는 ctrl 종류',
+    ids.every(i => w.devices[i].tag && w.devices[i].label) &&
+    ids.filter(i => w.devices[i].kind === 'lamp').every(i => ['green', 'red', 'yellow', 'white'].includes(w.devices[i].color)) &&
+    ids.filter(i => w.devices[i].kind === 'out').every(i => w.devices[w.devices[i].ctrl].kind === 'ctrl'));
+  t('자료: ' + w.id + ' 모범 판에 쓴 접점은 모두 부품 상자(단계 contacts)에 있고 부하는 모두 한 번씩',
+    (() => {
+      const used = [].concat(w.layout.feed, ...w.layout.rungs.map(r => [].concat(...r.slots.map(s => [s.c, s.p].filter(Boolean)))));
+      const ls = [].concat(...w.layout.rungs.map(r => r.loads));
+      return used.every(c => allContacts.includes(c)) && ls.length === allLoads.length && new Set(ls).size === ls.length && allLoads.every(l => ls.includes(l));
+    })());
+  t('자료: ' + w.id + ' read 5줄 · diff 7줄 이상 · 단계마다 goal · rules · learn',
+    w.read.length === 5 && w.diff.length >= 7 && w.stages.every(s => s.goal && s.rules.length >= 2 && s.learn));
+}
+t('자료: 청솔 가짓수 2^7 · 2^9 · 2^12, 동신 2^8 · 2^12 · 2^15', [0, 1, 2].every(k => stageTask(WI.cs, k).inputs.length === [7, 9, 12][k]) && [0, 1, 2].every(k => stageTask(WI.ds, k).inputs.length === [8, 12, 15][k]));
+t('자료: 청솔 램프 색(GL 녹 · RL 적 · YL 황 · 경광등 적), 동신 WL 흰 · 삼색등 빨강 · 노랑 · 초록',
+  WI.cs.devices.GL.color === 'green' && WI.cs.devices.RL.color === 'red' && WI.cs.devices.YL.color === 'yellow' && WI.cs.devices.BL.color === 'red' &&
+  WI.ds.devices.WL.color === 'white' && WI.ds.devices.TR.color === 'red' && WI.ds.devices.TY.color === 'yellow' && WI.ds.devices.TG.color === 'green');
+t('자료: 처음 상태 — 동신 LPS 만 true(흡입 압력 설정 이상), 나머지 센서는 false',
+  WI.ds.env.suction === true && WI.ds.env.hps === false && WI.ds.env.int === false && WI.ds.env.head === false && WI.ds.env.heat === false &&
+  WI.cs.env.dps === false && WI.cs.env.head === false && WI.cs.env.heat === false);
+
+// (모범 판) 단계 k 까지 자른 판이 단계 k 를 통과하고 k+1 에서 떨어진다
+for (const w of D.walkin) {
+  for (let k = 1; k <= 3; k++) {
+    const r = S.runTable(stageTask(w, k - 1, null), cut(w, k));
+    t('모범 판 ' + w.id + ' 단계 ' + k + ' 까지 자른 판이 단계 ' + k + ' 통과', r.pass === true);
+  }
+  for (let k = 1; k <= 2; k++) {
+    const r = S.runTable(stageTask(w, k, null), cut(w, k));
+    t('단계 ' + k + ' 판은 ' + w.id + ' 단계 ' + (k + 1) + ' 에서 떨어진다', r.pass === false && typeof r.message === 'string' && r.message.length > 0);
+  }
+  t('빈 판은 ' + w.id + ' 단계 1 에서 떨어진다', S.runTable(stageTask(w, 0, null), { feed: [], rungs: [] }).pass === false);
+}
+
+// (틀린 판) 청솔 8개 · 동신 6개 — 기대한 문장으로 떨어진다
+const edit = (w, f) => { const l = clone(w.layout); f(l); return l; };
+const CS_TIC = '차단기가 올라가 있는데 컨트롤러(TIC1)에 전기가 안 갑니다. 컨트롤러 줄에는 접점을 넣지 않습니다. 운전 스위치를 꺼도 컨트롤러는 전원을 받아야 합니다(도면에서 S/W1 은 이상 램프 줄과 운전 줄 앞에만 있습니다).';
+const CS_AX1 = '차단기가 올라가 있고 보호 장치(51C · 51CF · 51UF · DPS)가 모두 정상이고 감금 스위치를 누르지 않았는데 운전 보조 릴레이(AX1)에 전기가 안 갑니다. AX1 줄에 51C · 51CF · 51UF · AX2 · DPS 의 b접점이 모두 직렬로 들어 있는지 보세요.';
+const WRONG = [
+  ['cs', 'S/W1 을 전원선에', l => { l.feed.push('SW1:a'); l.rungs.forEach(r => { r.slots = r.slots.filter(s => s.c !== 'SW1:a'); }); }, 0, CS_TIC],
+  ['cs', 'AX2 a접점(AX1 줄)', l => { l.rungs[4].slots[3].c = 'AX2:a'; }, 0, CS_AX1],
+  ['cs', 'DPS a접점(AX1 줄)', l => { l.rungs[4].slots[4].c = 'DPS:a'; }, 0, CS_AX1],
+  ['cs', '이상 램프 줄에 AX1 a', l => { l.rungs[5].slots[1].c = 'AX1:a'; }, 3,
+    '보호 장치가 모두 정상이어서 AX1 이 붙어 있는데 이상 램프(YL)에 전기가 갑니다. AX1 접점이 YL 앞에 직렬로 들어 있는지, a · b 를 바르게 골랐는지 보세요.'],
+  ['cs', 'F.HPC b접점', l => { l.rungs[7].slots[3].c = 'FHPC:b'; }, 252,
+    '응축 압력이 낮은데 응축기 팬 마그네트(52CF)에 전기가 갑니다. F.HPC 접점이 52CF 앞에 직렬로 들어 있는지, a · b 를 바르게 골랐는지 보세요.'],
+  ['cs', 'CCH 줄에 52C a', l => { l.rungs[0].slots[0].c = 'C52:a'; }, 0,
+    '차단기가 올라가 있고 압축기가 멈춰 있는데 크랭크케이스 히터(C.C.H)에 전기가 안 갑니다. C.C.H 줄에 52C b접점이 들어 있는지 보세요.'],
+  ['cs', 'OHTC a접점', l => { l.rungs[8].slots[3].c = 'OHTC:a'; }, 515,
+    '운전 스위치가 켜져 있고 보호 장치가 모두 정상이고 컨트롤러가 제상 출력을 내고 히터 쪽 온도가 설정 아래인데 제상 히터 마그네트(52H)에 전기가 안 갑니다. S/W1 · AX1 a접점 · HEAT 출력 · OHTC b접점이 든 줄에 52H · RL 이 나란히 붙어 있는지 보세요.'],
+  ['cs', '컨트롤러 전원을 S/W1 뒤에', l => { l.rungs[1].slots = [{ c: 'SW1:a', p: null }]; }, 0, CS_TIC],
+  ['ds', '이상 입력 줄에 51C a', l => { l.rungs[1].slots[0].c = 'C51:a'; }, 0,
+    '차단기가 올라가 있고 보호 접점 다섯 개가 모두 정상인데 컨트롤러 이상 입력(7 · 8번)에 전기가 안 갑니다. 이상 입력 줄에 51C · 51CF · 51UF · HPS · 49INT 의 b접점이 모두 직렬로 들어 있는지 보세요.'],
+  ['ds', 'ALARM 을 TG 줄에', l => { l.rungs[5].slots[0].c = 'ALARM:a'; }, 0,
+    '차단기가 올라가 있고 이상 릴레이(AX)가 떨어져 있는데 삼색등 초록에 전기가 안 갑니다. 삼색등 초록 줄에 AX b접점이 들어 있는지 보세요.'],
+  ['ds', 'LPS 를 52C 줄에서 뺌', l => { l.rungs[8].slots = [l.rungs[8].slots[0]]; }, 1024,
+    '흡입 압력이 설정 아래인데 압축기 마그네트(52C)에 전기가 갑니다. LPS 접점이 52C 앞에 직렬로 들어 있는지, a · b 를 바르게 골랐는지 보세요.'],
+  ['ds', 'HPC 를 52C 줄에', l => { l.rungs[8].slots.push({ c: 'HPC:a', p: null }); }, 512,
+    '차단기가 올라가 있고 컨트롤러가 냉각 출력을 내고 흡입 압력이 설정 이상인데 압축기 마그네트(52C)에 전기가 안 갑니다. 52C 줄에 COMP 출력 · LPS a접점이 직렬로 들어 있는지 보세요.'],
+  ['ds', 'HTC a접점', l => { l.rungs[11].slots[1].c = 'HTC:a'; }, 8192,
+    '차단기가 올라가 있고 컨트롤러가 제상 출력을 내고 히터 쪽 온도가 설정 아래인데 제상 히터 마그네트(52H)에 전기가 안 갑니다. 52H 줄에 DEF 출력 · HTC b접점이 직렬로 들어 있는지 보세요.'],
+  ['ds', '51CF 를 52CF 줄에도', l => { l.rungs[9].slots.push({ c: 'CF51:b', p: null }); }, 3080,
+    '차단기가 올라가 있고 컨트롤러가 냉각 출력을 내고 흡입 압력이 설정 이상이고 응축 압력이 올라갔는데 응축기 팬 마그네트(52CF)에 전기가 안 갑니다. 52CF 줄에 COMP 출력 · LPS a접점 · HPC a접점이 직렬로 들어 있는지 보세요. 도면에 없는 접점이 더 들어 있지 않은지도 보세요.']
+];
+t('틀린 판: 청솔 8개 · 동신 6개', WRONG.filter(x => x[0] === 'cs').length === 8 && WRONG.filter(x => x[0] === 'ds').length === 6);
+for (const [id, name, f, at, msg] of WRONG) {
+  const w = WI[id];
+  const r = S.runTable(stageTask(w, 2, null), edit(w, f));
+  t('틀린 판 ' + id + ' · ' + name + ' → 상태 ' + at + ' 에서 정해 둔 문장으로 떨어짐', r.pass === false && r.at === at && r.message === msg);
+}
+
+// (문장) 모든 켜짐·꺼짐 어긋남에 까닭이 걸린다 — 만능 문장으로 새지 않는다
+for (const w of D.walkin) {
+  const k = 2;
+  const task = stageTask(w, k, null);
+  const total = 1 << task.inputs.length;
+  let unmatched = 0, empty = 0, count = 0;
+  for (let i = 0; i < total; i++) {
+    const v = grayV(w, task.inputs, i);
+    const want = w.stages[k].expect(v);
+    task.loads.forEach(l => {
+      const m = w.stages[k].explain(l, want[l] === true, v);  // 판이 반대로 켜졌을 때 보이는 문장
+      count++;
+      if (!m) empty++;
+      if (m.indexOf('가면 안 되는 상태입니다') !== -1) unmatched++;
+    });
+  }
+  t('explain ' + w.id + ': 모든 부하 · 모든 상태(' + count + '가지)에 까닭 문장이 걸리고 마지막 대비 문장으로 새지 않는다', count > 0 && unmatched === 0 && empty === 0);
+  t('explain ' + w.id + ': draw 형식에서는 「왼쪽 세로선(전원선)」이 없다', (() => {
+    const v = grayV(w, task.inputs, 0); v.NFB = false;
+    const id = w.stages[0].loads[0];
+    const a = w.stages[0].explain(id, false, v, 'grid'), b = w.stages[0].explain(id, false, v, 'draw');
+    return a.indexOf('왼쪽 세로선(전원선)') !== -1 && b.indexOf('왼쪽 세로선') === -1 && b.indexOf('전원 단자 바로 뒤') !== -1;
+  })());
+}
+
+// (줄 순서 · 전원만 받는 셋) 모범 판을 줄 순서만 바꾼 판 · 줄마다 나눈 판도 통과한다
+{
+  const cs = WI.cs, ds = WI.ds;
+  const rev = (w) => { const l = clone(w.layout); l.rungs.reverse(); return l; };
+  const rot = (w) => { const l = clone(w.layout); l.rungs.push(l.rungs.shift(), l.rungs.shift()); return l; };
+  t('줄 순서를 뒤집은 청솔 판도 단계 3 통과', S.runTable(stageTask(cs, 2, null), rev(cs)).pass === true);
+  t('줄 순서를 돌린 청솔 판도 단계 3 통과', S.runTable(stageTask(cs, 2, null), rot(cs)).pass === true);
+  t('줄 순서를 뒤집은 동신 판도 단계 3 통과', S.runTable(stageTask(ds, 2, null), rev(ds)).pass === true);
+  const split = clone(ds.layout);
+  split.rungs.splice(0, 1, { slots: [], loads: ['WL'] }, { slots: [], loads: ['INTP'] }, { slots: [], loads: ['CTRL'] });
+  t('동신: 전원만 받는 셋을 줄마다 나눈 판은 14줄(한도 14)', split.rungs.length === 14 && S.cleanBoard(split, ds.devices, ds.limits).rungs.length === 14);
+  t('동신: 전원만 받는 셋을 줄마다 나눈 판도 단계 3 통과', S.runTable(stageTask(ds, 2, null), split).pass === true);
+  t('동신: 줄마다 나눈 14줄 판을 한도 없이(LIMITS 8줄) 정리하면 줄이 잘린다 — 도면 한도를 넘겨야 한다', S.cleanBoard(split, ds.devices).rungs.length === 8);
+  const split2 = clone(cs.layout);
+  split2.rungs.splice(6, 1, { slots: clone(cs.layout.rungs[6].slots), loads: ['C52'] }, { slots: clone(cs.layout.rungs[6].slots), loads: ['GL', 'SV'] });
+  t('청솔: 압축기 줄을 둘로 나눈 판(같은 접점 다시 놓기, 11줄 → 한도 안에서 10줄 이하로 정리)도 통과',
+    (() => { const b = S.cleanBoard(split2, cs.devices, { feed: 3, rungs: 11, slots: 6, loads: 4 }); return S.runTable(stageTask(cs, 2, null), b).pass === true; })());
+}
+
+// (자기유지) 그레이 코드 길에서 안 드러나는 자기유지 판도 떨어진다 — 12-03 독립 검수 1번
+{
+  const latch = (w, k, load, slotC, hold) => {
+    const lay = cut(w, k + 1);
+    lay.rungs.find(r => r.loads.includes(load)).slots.find(s => s.c === slotC).p = hold;
+    return S.runTable(stageTask(w, k, null), S.cleanBoard(lay, w.devices, w.limits));
+  };
+  const LATCH = [
+    ['cs', 0, 'AX1', 'DPS:b', 'AX1:a'],
+    ['cs', 1, 'C52', 'COMP:a', 'C52:a'],
+    ['cs', 2, 'C52', 'COMP:a', 'C52:a'],
+    ['ds', 0, 'AX', 'ALARM:a', 'AX:a'],
+    ['ds', 1, 'C52', 'COMP:a', 'C52:a']
+  ];
+  for (const [id, k, load, c, hold] of LATCH) {
+    const r = latch(WI[id], k, load, c, hold);
+    t('자기유지 ' + id + ' 단계 ' + (k + 1) + ': ' + c + ' 에 ' + hold + ' 를 나란히 넣은 판은 자기유지 문장으로 떨어짐', r.pass === false && r.message.startsWith(S.LATCH_MSG + ' '));
+  }
+  t('자기유지: 모범 판 두 장에는 코일 고리가 없다(채점 시간이 늘지 않음)', S.loopCoils(WI.cs.layout, WI.cs.devices).length === 0 && S.loopCoils(WI.ds.layout, WI.ds.devices).length === 0);
+  t('자기유지: 고리에 든 코일만 고른다', JSON.stringify(S.loopCoils({ feed: ['NFB:a'], rungs: [{ slots: [{ c: 'COMP:a', p: 'C52:a' }], loads: ['C52'] }, { slots: [{ c: 'C52:b', p: null }], loads: ['CCH'] }] }, WI.cs.devices)) === '["C52"]');
+  t('자기유지: 서로 붙잡는 두 계전기(AX1 ↔ C52)도 둘 다 고른다', JSON.stringify(S.loopCoils({ feed: [], rungs: [{ slots: [{ c: 'DPS:b', p: 'C52:a' }], loads: ['AX1'] }, { slots: [{ c: 'AX1:a', p: null }], loads: ['C52'] }] }, WI.cs.devices)) === '["AX1","C52"]');
+}
+
+// (채점 시간) 동신 3단계 모범 판 runTable 이 1초 안에 끝난다
+{
+  const w = WI.ds;
+  const t0 = process.hrtime.bigint();
+  const r = S.runTable(stageTask(w, 2, null), w.layout);
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  console.log('runTable 시간: 동신 3단계(32,768가지 · 14줄 이하) ' + ms.toFixed(0) + 'ms');
+  t('채점 시간: 동신 3단계 모범 판 runTable 1000ms 미만', r.pass === true && ms < 1000);
+  const w2 = WI.cs;
+  const t1 = process.hrtime.bigint();
+  const r2 = S.runTable(stageTask(w2, 2, null), w2.layout);
+  console.log('runTable 시간: 청솔 3단계(4,096가지) ' + (Number(process.hrtime.bigint() - t1) / 1e6).toFixed(0) + 'ms');
+  t('채점: 청솔 3단계 모범 판 통과', r2.pass === true);
+}
+
 console.log(pass + '/' + total + ' 통과');
 if (pass !== total) process.exit(1);

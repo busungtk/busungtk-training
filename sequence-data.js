@@ -1,5 +1,6 @@
 /* 시퀀스 회로 실습 — 자료 (sequence-data.js)
  * 부품 설명 15개 · 과제 8개 · 설비 회로. 모범 답은 여기에 두지 않는다.
+ * 냉동 시퀀스 두 도면(walkin)은 13절.
  * 정본: docs/sequence-circuit-spec.md 4~6절. 전역은 BTSeqData 하나. */
 (function () {
   'use strict';
@@ -342,7 +343,446 @@
     }
   ];
 
-  var BTSeqData = { parts: parts, missions: missions, equip: equip };
+  // ---- 냉동 시퀀스 짜기 (정본 13절) ----
+  // 켜져야 하는데 꺼짐 · 꺼져야 하는데 켜짐 문장은 부하마다 글로 적고, 함수는 고르기만 한다(13.7).
+  var NFB_HINT = { grid: '차단기는 왼쪽 세로선(전원선)에 넣으세요.', draw: '차단기는 전원 단자 바로 뒤에 넣으세요.' };
+  var NFB_OFF = { when: function (v) { return !v.NFB; }, why: '차단기가 내려가 있는데', nfb: true };
+
+  function hint(grid, draw) { return { grid: grid, draw: draw }; }
+  function off(when, why, contact) { return { when: when, why: why, contact: contact }; }
+
+  // texts[id] = { cond: 켜져야 할 때의 조건 말, hint: { grid, draw }, off: [꺼져야 하는 까닭을 걸리는 순서대로] }
+  // names[id] = 문장에서 쓸 이름. 없으면 label(tag). label 과 tag 가 겹치는 부하(경광등 · 삼색등 · 이상 입력)만 따로 적는다.
+  function makeExplain(devices, texts, names) {
+    return function (id, want, v, mode) {
+      var d = devices[id];
+      var t = texts[id];
+      var name = (names && names[id]) || d.label + '(' + d.tag + ')';
+      var m = mode === 'draw' ? 'draw' : 'grid';
+      if (want) return t.cond + ' ' + name + '에 전기가 안 갑니다. ' + t.hint[m];
+      for (var i = 0; i < t.off.length; i++) {
+        var o = t.off[i];
+        if (!o.when(v)) continue;
+        if (o.nfb) return o.why + ' ' + name + '에 전기가 갑니다. ' + NFB_HINT[m];
+        return o.why + ' ' + name + '에 전기가 갑니다. ' + o.contact + ' 접점이 ' + ((names && names[id]) || d.tag) + ' 앞에 직렬로 들어 있는지, a · b 를 바르게 골랐는지 보세요.';
+      }
+      return name + '에 전기가 가면 안 되는 상태입니다. 앞에 들어 있는 접점의 a · b 를 바르게 골랐는지 보세요.';
+    };
+  }
+
+  function merge(a, b) { var r = {}; var k; for (k in a) r[k] = a[k]; for (k in b) r[k] = b[k]; return r; }
+
+  // ---- 청솔 (cs) ----
+  var csDevices = {
+    NFB: { kind: 'switch', 'default': true, tag: 'NFB', label: '제어 전원 차단기' },
+    SW1: { kind: 'switch', tag: 'S/W1', label: '운전 스위치' },
+    LOCK: { kind: 'switch', tag: '감금', label: '감금 스위치', controlLabel: '감금 스위치 누름(걸림)' },
+    C51: { kind: 'trip', tag: '51C', label: '압축기 과전류 계전기(EOCR)' },
+    CF51: { kind: 'trip', tag: '51CF', label: '응축기 팬 열동 계전기' },
+    UF51: { kind: 'trip', tag: '51UF', label: '쿨러 팬 열동 계전기' },
+    DPS: { kind: 'sensor', cond: 'dps', tag: 'DPS', label: '고저압 스위치', contactLabel: { a: '압력이 벗어나면 닫힘', b: '압력이 정상이면 닫힘' } },
+    FHPC: { kind: 'sensor', cond: 'head', tag: 'F.HPC', label: '응축기 팬 압력 스위치', contactLabel: { a: '압력이 올라가면 닫힘', b: '압력이 낮으면 닫힘' } },
+    OHTC: { kind: 'sensor', cond: 'heat', tag: 'OHTC', label: '히터 온도 스위치', contactLabel: { a: '넘으면 닫힘', b: '설정 아래면 닫힘' } },
+    TIC: { kind: 'ctrl', tag: 'TIC1', label: '컨트롤러' },
+    COMP: { kind: 'out', ctrl: 'TIC', tag: 'COMP', label: '컨트롤러 냉각 출력' },
+    HEAT: { kind: 'out', ctrl: 'TIC', tag: 'HEAT', label: '컨트롤러 제상 출력' },
+    FAN: { kind: 'out', ctrl: 'TIC', tag: 'FAN', label: '컨트롤러 팬 출력' },
+    E51: { kind: 'unit', tag: '51C', label: '압축기 EOCR 전원' },
+    AX2: { kind: 'relay', tag: 'AX2', label: '감금 릴레이' },
+    AX1: { kind: 'relay', tag: 'AX1', label: '운전 보조 릴레이' },
+    BZ: { kind: 'buzzer', tag: 'B/Z', label: '감금 부저' },
+    BL: { kind: 'lamp', color: 'red', tag: '경광등', label: '감금 경광등' },
+    YL: { kind: 'lamp', color: 'yellow', tag: 'YL', label: '이상 램프' },
+    C52: { kind: 'relay', tag: '52C', label: '압축기 마그네트' },
+    CF52: { kind: 'relay', tag: '52CF', label: '응축기 팬 마그네트' },
+    GL: { kind: 'lamp', color: 'green', tag: 'GL', label: '압축기 운전 램프' },
+    SV: { kind: 'valve', tag: 'SV', label: '액관 전자변' },
+    CCH: { kind: 'heater', tag: 'C.C.H', label: '크랭크케이스 히터' },
+    H52: { kind: 'relay', tag: '52H', label: '제상 히터 마그네트' },
+    RL: { kind: 'lamp', color: 'red', tag: 'RL', label: '제상 운전 램프' },
+    UF52: { kind: 'relay', tag: '52UF', label: '쿨러 팬 마그네트' }
+  };
+
+  function csOk(v) { return !v.C51 && !v.CF51 && !v.UF51 && !v.LOCK && !v.DPS; }
+  function csRun(v) { return v.NFB && v.SW1 && csOk(v); }
+
+  var csRunOff = [
+    NFB_OFF,
+    off(function (v) { return !v.SW1; }, '운전 스위치가 꺼져 있는데', 'S/W1'),
+    off(function (v) { return !csOk(v); }, '보호 장치나 감금 스위치 때문에 AX1 이 떨어져 있는데', 'AX1')
+  ];
+  function csRunPlus(extra) { return csRunOff.concat(extra); }
+  var csCompOff = off(function (v) { return !v.COMP; }, '컨트롤러가 냉각 출력을 내지 않는데', 'COMP');
+  var csHeatOff = off(function (v) { return !v.HEAT; }, '컨트롤러가 제상 출력을 내지 않는데', 'HEAT');
+  var csRunOn = '운전 스위치가 켜져 있고 보호 장치가 모두 정상이고';
+
+  var csLockOn = '차단기가 올라가 있고 감금 스위치를 눌렀는데';
+  var csLockHint = hint('감금 스위치 a접점이 든 줄에 AX2 · B/Z · 경광등이 나란히 붙어 있는지 보세요.', '감금 스위치 a접점 뒤에 AX2 · B/Z · 경광등을 나란히 이어 붙였는지 보세요.');
+  var csLockOff = [NFB_OFF, off(function (v) { return !v.LOCK; }, '감금 스위치를 누르지 않았는데', '감금 스위치')];
+  var csCoolHint = hint('S/W1 · AX1 a접점 · COMP 출력이 든 줄에 52C · GL · SV 가 나란히 붙어 있는지 보세요.', 'S/W1 · AX1 a접점 · COMP 출력 뒤에 52C · GL · SV 를 나란히 이어 붙였는지 보세요.');
+  var csHeatHint = hint('S/W1 · AX1 a접점 · HEAT 출력 · OHTC b접점이 든 줄에 52H · RL 이 나란히 붙어 있는지 보세요.', 'S/W1 · AX1 a접점 · HEAT 출력 · OHTC b접점 뒤에 52H · RL 을 나란히 이어 붙였는지 보세요.');
+  var csHeatOn = csRunOn + ' 컨트롤러가 제상 출력을 내고 히터 쪽 온도가 설정 아래인데';
+  var csHeatOffs = csRunPlus([csHeatOff, off(function (v) { return !!v.OHTC; }, '히터 쪽 온도가 설정을 넘었는데', 'OHTC')]);
+  var csPowerOnly = hint('이 줄에는 접점을 넣지 않습니다. 컨트롤러와 마찬가지로 차단기만 거쳐 전원을 받습니다.', '이 앞에는 접점을 넣지 않습니다. 컨트롤러와 마찬가지로 차단기만 거쳐 전원을 받습니다.');
+  var csCoolOffs = csRunPlus([csCompOff]);
+
+  var csTexts = {
+    TIC: { cond: '차단기가 올라가 있는데', hint: hint('컨트롤러 줄에는 접점을 넣지 않습니다. 운전 스위치를 꺼도 컨트롤러는 전원을 받아야 합니다(도면에서 S/W1 은 이상 램프 줄과 운전 줄 앞에만 있습니다).', '컨트롤러 앞에는 접점을 넣지 않습니다. 운전 스위치를 꺼도 컨트롤러는 전원을 받아야 합니다(도면에서 S/W1 은 이상 램프와 운전 쪽 부하 앞에만 있습니다).'), off: [NFB_OFF] },
+    E51: { cond: '차단기가 올라가 있는데', hint: csPowerOnly, off: [NFB_OFF] },
+    AX2: { cond: csLockOn, hint: hint('AX2 줄에 감금 스위치 a접점이 들어 있는지 보세요.', 'AX2 앞에 감금 스위치 a접점이 들어 있는지 보세요.'), off: csLockOff },
+    BZ: { cond: csLockOn, hint: csLockHint, off: csLockOff },
+    BL: { cond: csLockOn, hint: csLockHint, off: csLockOff },
+    AX1: {
+      cond: '차단기가 올라가 있고 보호 장치(51C · 51CF · 51UF · DPS)가 모두 정상이고 감금 스위치를 누르지 않았는데',
+      hint: hint('AX1 줄에 51C · 51CF · 51UF · AX2 · DPS 의 b접점이 모두 직렬로 들어 있는지 보세요.', 'AX1 앞에 51C · 51CF · 51UF · AX2 · DPS 의 b접점이 모두 직렬로 들어 있는지 보세요.'),
+      off: [NFB_OFF,
+        off(function (v) { return !!v.C51; }, '압축기 과전류 계전기(51C)가 걸려 있는데', '51C'),
+        off(function (v) { return !!v.CF51; }, '응축기 팬 열동 계전기(51CF)가 걸려 있는데', '51CF'),
+        off(function (v) { return !!v.UF51; }, '쿨러 팬 열동 계전기(51UF)가 걸려 있는데', '51UF'),
+        off(function (v) { return !!v.LOCK; }, '감금 스위치를 눌렀는데', 'AX2'),
+        off(function (v) { return !!v.DPS; }, '고저압 스위치가 압력 이상을 알리는데', 'DPS')]
+    },
+    YL: {
+      cond: '차단기가 올라가 있고 운전 스위치가 켜져 있고 AX1 이 떨어져 있는데',
+      hint: hint('YL 줄에 S/W1 a접점과 AX1 b접점이 직렬로 들어 있는지 보세요.', 'YL 앞에 S/W1 a접점과 AX1 b접점이 직렬로 들어 있는지 보세요.'),
+      off: [NFB_OFF,
+        off(function (v) { return !v.SW1; }, '운전 스위치가 꺼져 있는데', 'S/W1'),
+        off(function (v) { return csOk(v); }, '보호 장치가 모두 정상이어서 AX1 이 붙어 있는데', 'AX1')]
+    },
+    C52: { cond: csRunOn + ' 컨트롤러가 냉각 출력을 내고 있는데', hint: hint('52C 줄에 S/W1 · AX1 a접점 · COMP 출력이 직렬로 들어 있는지 보세요.', '52C 앞에 S/W1 · AX1 a접점 · COMP 출력이 직렬로 들어 있는지 보세요.'), off: csCoolOffs },
+    GL: { cond: csRunOn + ' 컨트롤러가 냉각 출력을 내고 있는데', hint: csCoolHint, off: csCoolOffs },
+    SV: { cond: csRunOn + ' 컨트롤러가 냉각 출력을 내고 있는데', hint: csCoolHint, off: csCoolOffs },
+    CF52: {
+      cond: csRunOn + ' 컨트롤러가 냉각 출력을 내고 응축 압력이 올라갔는데',
+      hint: hint('52CF 줄에 S/W1 · AX1 a접점 · COMP 출력 · F.HPC a접점이 직렬로 들어 있는지 보세요.', '52CF 앞에 S/W1 · AX1 a접점 · COMP 출력 · F.HPC a접점이 직렬로 들어 있는지 보세요.'),
+      off: csRunPlus([csCompOff, off(function (v) { return !v.FHPC; }, '응축 압력이 낮은데', 'F.HPC')])
+    },
+    CCH: {
+      cond: '차단기가 올라가 있고 압축기가 멈춰 있는데',
+      hint: hint('C.C.H 줄에 52C b접점이 들어 있는지 보세요.', 'C.C.H 앞에 52C b접점이 들어 있는지 보세요.'),
+      off: [NFB_OFF, off(function (v) { return csRun(v) && !!v.COMP; }, '압축기 마그네트(52C)가 붙어 있는데', '52C')]
+    },
+    H52: { cond: csHeatOn, hint: csHeatHint, off: csHeatOffs },
+    RL: { cond: csHeatOn, hint: csHeatHint, off: csHeatOffs },
+    UF52: {
+      cond: csRunOn + ' 컨트롤러가 팬 출력을 내는데',
+      hint: hint('52UF 줄에 S/W1 · AX1 a접점 · FAN 출력이 직렬로 들어 있는지 보세요.', '52UF 앞에 S/W1 · AX1 a접점 · FAN 출력이 직렬로 들어 있는지 보세요.'),
+      off: csRunPlus([off(function (v) { return !v.FAN; }, '컨트롤러가 팬 출력을 내지 않는데', 'FAN')])
+    }
+  };
+  var csExplain = makeExplain(csDevices, csTexts, { BL: '감금 경광등' });
+
+  function csExpect1(v) {
+    var lock = v.NFB && v.LOCK;
+    return { TIC: v.NFB, E51: v.NFB, AX2: lock, BZ: lock, BL: lock, AX1: v.NFB && csOk(v), YL: v.NFB && v.SW1 && !csOk(v) };
+  }
+  function csExpect2(v) {
+    var comp = csRun(v) && v.COMP;
+    return merge(csExpect1(v), { C52: comp, GL: comp, SV: comp, CF52: comp && v.FHPC, CCH: v.NFB && !comp });
+  }
+  function csExpect3(v) {
+    var heat = csRun(v) && v.HEAT && !v.OHTC;
+    return merge(csExpect2(v), { H52: heat, RL: heat, UF52: csRun(v) && v.FAN });
+  }
+
+  // ---- 동신 (ds) ----
+  var dsDevices = {
+    NFB: { kind: 'switch', 'default': true, tag: 'NFB', label: '제어 전원 차단기' },
+    WL: { kind: 'lamp', color: 'white', tag: 'WL', label: '전원램프' },
+    INTP: { kind: 'unit', tag: 'INTP', label: '모터 과열 방지기 전원' },
+    CTRL: { kind: 'ctrl', tag: 'UC-3300B', label: '컨트롤러' },
+    C51: { kind: 'trip', tag: '51C', label: '압축기 열동 계전기' },
+    CF51: { kind: 'trip', tag: '51CF', label: '응축기 팬 열동 계전기' },
+    UF51: { kind: 'trip', tag: '51UF', label: '증발기 팬 열동 계전기' },
+    HPS: { kind: 'sensor', cond: 'hps', tag: 'HPS', label: '고압 스위치', contactLabel: { a: '넘으면 닫힘', b: '정상이면 닫힘' } },
+    INT49: { kind: 'sensor', cond: 'int', tag: '49INT', label: '압축기 과열 보호 접점', contactLabel: { a: '과열이면 닫힘', b: '정상이면 닫힘' } },
+    ALIN: { kind: 'unit', tag: '이상 입력', label: '컨트롤러 이상 입력(7 · 8번)' },
+    ALARM: { kind: 'out', ctrl: 'CTRL', tag: 'ALARM', label: '컨트롤러 이상 출력' },
+    SVO: { kind: 'out', ctrl: 'CTRL', tag: 'S/V', label: '컨트롤러 전자변 출력' },
+    COMP: { kind: 'out', ctrl: 'CTRL', tag: 'COMP', label: '컨트롤러 냉각 출력' },
+    UFM: { kind: 'out', ctrl: 'CTRL', tag: 'U.F.M', label: '컨트롤러 증발기 팬 출력' },
+    DEF: { kind: 'out', ctrl: 'CTRL', tag: 'DEF', label: '컨트롤러 제상 출력' },
+    AX: { kind: 'relay', tag: 'AX', label: '이상 릴레이' },
+    LOCK: { kind: 'switch', tag: '고내감금', label: '고내 감금 스위치' },
+    TR: { kind: 'lamp', color: 'red', tag: '빨강', label: '삼색등 빨강' },
+    TY: { kind: 'lamp', color: 'yellow', tag: '노랑', label: '삼색등 노랑' },
+    TG: { kind: 'lamp', color: 'green', tag: '초록', label: '삼색등 초록' },
+    LPS: { kind: 'sensor', cond: 'suction', tag: 'LPS', label: '저압 스위치', contactLabel: { a: '설정 이상이면 닫힘', b: '설정 아래면 닫힘' } },
+    HPC: { kind: 'sensor', cond: 'head', tag: 'HPC', label: '응축기 팬 압력 스위치', contactLabel: { a: '올라가면 닫힘', b: '낮으면 닫힘' } },
+    HTC: { kind: 'sensor', cond: 'heat', tag: 'HTC', label: '히터 온도 스위치', contactLabel: { a: '넘으면 닫힘', b: '설정 아래면 닫힘' } },
+    SV: { kind: 'valve', tag: 'SV', label: '액 전자변' },
+    C52: { kind: 'relay', tag: '52C', label: '압축기 마그네트' },
+    CF52: { kind: 'relay', tag: '52CF', label: '응축기 팬 마그네트' },
+    UF52: { kind: 'relay', tag: '52UF', label: '증발기 팬 마그네트' },
+    H52: { kind: 'relay', tag: '52H', label: '제상 히터 마그네트' },
+    CCH: { kind: 'heater', tag: 'C.C.H', label: '크랭크케이스 히터' }
+  };
+
+  function dsProtOk(v) { return !v.C51 && !v.CF51 && !v.UF51 && !v.HPS && !v.INT49; }
+
+  var dsPowerHint = hint('이 줄에는 접점을 넣지 않습니다. 차단기만 거쳐 전원을 받습니다.', '이 앞에는 접점을 넣지 않습니다. 차단기만 거쳐 전원을 받습니다.');
+  var dsPowerText = { cond: '차단기가 올라가 있는데', hint: dsPowerHint, off: [NFB_OFF] };
+  var dsCompOff = off(function (v) { return !v.COMP; }, '컨트롤러가 냉각 출력을 내지 않는데', 'COMP');
+  var dsLpsOff = off(function (v) { return !v.LPS; }, '흡입 압력이 설정 아래인데', 'LPS');
+  var dsAxOn = '차단기가 올라가 있고 이상 릴레이(AX)가 붙어 있는데';
+
+  var dsTexts = {
+    WL: dsPowerText,
+    INTP: dsPowerText,
+    CTRL: dsPowerText,
+    ALIN: {
+      cond: '차단기가 올라가 있고 보호 접점 다섯 개가 모두 정상인데',
+      hint: hint('이상 입력 줄에 51C · 51CF · 51UF · HPS · 49INT 의 b접점이 모두 직렬로 들어 있는지 보세요.', '이상 입력 앞에 51C · 51CF · 51UF · HPS · 49INT 의 b접점이 모두 직렬로 들어 있는지 보세요.'),
+      off: [NFB_OFF,
+        off(function (v) { return !!v.C51; }, '압축기 열동 계전기(51C)가 걸려 있는데', '51C'),
+        off(function (v) { return !!v.CF51; }, '응축기 팬 열동 계전기(51CF)가 걸려 있는데', '51CF'),
+        off(function (v) { return !!v.UF51; }, '증발기 팬 열동 계전기(51UF)가 걸려 있는데', '51UF'),
+        off(function (v) { return !!v.HPS; }, '고압이 설정을 넘었는데', 'HPS'),
+        off(function (v) { return !!v.INT49; }, '압축기가 과열인데', '49INT')]
+    },
+    AX: {
+      cond: '차단기가 올라가 있고 컨트롤러가 이상 출력을 내는데',
+      hint: hint('AX 줄에 ALARM 출력이 들어 있는지 보세요.', 'AX 앞에 ALARM 출력이 들어 있는지 보세요.'),
+      off: [NFB_OFF, off(function (v) { return !v.ALARM; }, '컨트롤러가 이상 출력을 내지 않는데', 'ALARM')]
+    },
+    TY: {
+      cond: dsAxOn,
+      hint: hint('삼색등 노랑 줄에 AX a접점이 들어 있는지 보세요.', '삼색등 노랑 앞에 AX a접점이 들어 있는지 보세요.'),
+      off: [NFB_OFF, off(function (v) { return !v.ALARM; }, '컨트롤러가 이상 출력을 내지 않아 AX 가 떨어져 있는데', 'AX')]
+    },
+    TG: {
+      cond: '차단기가 올라가 있고 이상 릴레이(AX)가 떨어져 있는데',
+      hint: hint('삼색등 초록 줄에 AX b접점이 들어 있는지 보세요.', '삼색등 초록 앞에 AX b접점이 들어 있는지 보세요.'),
+      off: [NFB_OFF, off(function (v) { return !!v.ALARM; }, '컨트롤러가 이상 출력을 내서 AX 가 붙어 있는데', 'AX')]
+    },
+    TR: {
+      cond: '차단기가 올라가 있고 고내 감금 스위치를 눌렀는데',
+      hint: hint('삼색등 빨강 줄에 고내 감금 스위치 a접점이 들어 있는지 보세요.', '삼색등 빨강 앞에 고내 감금 스위치 a접점이 들어 있는지 보세요.'),
+      off: [NFB_OFF, off(function (v) { return !v.LOCK; }, '고내 감금 스위치를 누르지 않았는데', '고내 감금 스위치')]
+    },
+    SV: {
+      cond: '차단기가 올라가 있고 컨트롤러가 전자변 출력을 내는데',
+      hint: hint('SV 줄에 S/V 출력이 들어 있는지 보세요.', 'SV 앞에 S/V 출력이 들어 있는지 보세요.'),
+      off: [NFB_OFF, off(function (v) { return !v.SVO; }, '컨트롤러가 전자변 출력을 내지 않는데', 'S/V')]
+    },
+    C52: {
+      cond: '차단기가 올라가 있고 컨트롤러가 냉각 출력을 내고 흡입 압력이 설정 이상인데',
+      hint: hint('52C 줄에 COMP 출력 · LPS a접점이 직렬로 들어 있는지 보세요.', '52C 앞에 COMP 출력 · LPS a접점이 직렬로 들어 있는지 보세요.'),
+      off: [NFB_OFF, dsCompOff, dsLpsOff]
+    },
+    CF52: {
+      cond: '차단기가 올라가 있고 컨트롤러가 냉각 출력을 내고 흡입 압력이 설정 이상이고 응축 압력이 올라갔는데',
+      hint: hint('52CF 줄에 COMP 출력 · LPS a접점 · HPC a접점이 직렬로 들어 있는지 보세요. 도면에 없는 접점이 더 들어 있지 않은지도 보세요.', '52CF 앞에 COMP 출력 · LPS a접점 · HPC a접점이 직렬로 들어 있는지 보세요. 도면에 없는 접점이 더 들어 있지 않은지도 보세요.'),
+      off: [NFB_OFF, dsCompOff, dsLpsOff, off(function (v) { return !v.HPC; }, '응축 압력이 낮은데', 'HPC')]
+    },
+    CCH: {
+      cond: '차단기가 올라가 있고 압축기가 멈춰 있는데',
+      hint: hint('C.C.H 줄에 52C b접점이 들어 있는지 보세요.', 'C.C.H 앞에 52C b접점이 들어 있는지 보세요.'),
+      off: [NFB_OFF, off(function (v) { return !!v.COMP && !!v.LPS; }, '압축기 마그네트(52C)가 붙어 있는데', '52C')]
+    },
+    UF52: {
+      cond: '차단기가 올라가 있고 컨트롤러가 증발기 팬 출력을 내는데',
+      hint: hint('52UF 줄에 U.F.M 출력이 들어 있는지 보세요.', '52UF 앞에 U.F.M 출력이 들어 있는지 보세요.'),
+      off: [NFB_OFF, off(function (v) { return !v.UFM; }, '컨트롤러가 증발기 팬 출력을 내지 않는데', 'U.F.M')]
+    },
+    H52: {
+      cond: '차단기가 올라가 있고 컨트롤러가 제상 출력을 내고 히터 쪽 온도가 설정 아래인데',
+      hint: hint('52H 줄에 DEF 출력 · HTC b접점이 직렬로 들어 있는지 보세요.', '52H 앞에 DEF 출력 · HTC b접점이 직렬로 들어 있는지 보세요.'),
+      off: [NFB_OFF, off(function (v) { return !v.DEF; }, '컨트롤러가 제상 출력을 내지 않는데', 'DEF'), off(function (v) { return !!v.HTC; }, '히터 쪽 온도가 설정을 넘었는데', 'HTC')]
+    }
+  };
+  var dsExplain = makeExplain(dsDevices, dsTexts, { ALIN: '컨트롤러 이상 입력(7 · 8번)', TR: '삼색등 빨강', TY: '삼색등 노랑', TG: '삼색등 초록' });
+
+  function dsExpect1(v) {
+    var n = v.NFB;
+    return { WL: n, INTP: n, CTRL: n, ALIN: n && dsProtOk(v), AX: n && v.ALARM, TY: n && v.ALARM, TG: n && !v.ALARM, TR: n && v.LOCK };
+  }
+  function dsExpect2(v) {
+    var c52 = v.NFB && v.COMP && v.LPS;
+    return merge(dsExpect1(v), { SV: v.NFB && v.SVO, C52: c52, CF52: c52 && v.HPC, CCH: v.NFB && !c52 });
+  }
+  function dsExpect3(v) {
+    return merge(dsExpect2(v), { UF52: v.NFB && v.UFM, H52: v.NFB && v.DEF && !v.HTC });
+  }
+
+  var walkin = [{
+    id: 'cs', title: '워크인 냉동고 · 청솔 제어반', variant: '컨트롤러 TIC1(FOX-23AF) · 2구 가운데 1구',
+    verified: false, verifiedAt: null,
+    draftNote: '실물 도면을 옮긴 회로입니다. 옮겨 적은 것이 맞는지 검수 전입니다.',
+    source: '(주)청솔이엔지 Control Panel Circuit Diagram (2023-02-27) · 1구',
+    devices: csDevices,
+    env: { dps: false, head: false, heat: false },
+    envLabels: { dps: '압력 이상(너무 높거나 낮음)', head: '응축 압력이 올라감', heat: '히터 쪽 온도가 설정을 넘음' },
+    limits: { feed: 3, rungs: 10, slots: 6, loads: 4 },
+    stages: [
+      {
+        title: '보호 · 운전 허가',
+        goal: '차단기가 올라가 있으면 컨트롤러와 EOCR 이 전원을 받게 하세요. 보호 장치가 모두 정상일 때만 운전 보조 릴레이(AX1)가 붙고, 운전 스위치를 켰는데 AX1 이 떨어져 있으면 이상 램프가 켜지게 만드세요. 감금 스위치를 누르면 감금 릴레이 · 부저 · 경광등이 함께 켜져야 합니다.',
+        rules: [
+          '차단기(NFB)는 왼쪽 세로선(전원선)에 넣습니다. 컨트롤러(TIC1)와 압축기 EOCR 전원(51C)은 차단기만 거쳐 전원을 받습니다. 그 줄에는 접점을 넣지 않습니다.',
+          '운전 보조 릴레이(AX1)는 51C · 51CF · 51UF · AX2 · DPS 의 b접점을 직렬로 거쳐 붙습니다.',
+          '운전 스위치(S/W1)는 전원선에 넣지 않습니다. 이상 램프 줄에서 AX1 b접점과 함께 씁니다.',
+          '감금 스위치를 누르면 감금 릴레이(AX2) · 부저 · 경광등이 같은 줄에서 함께 켜집니다.',
+          '부품은 하나씩뿐입니다. 같은 접점이 필요한 줄마다 다시 넣습니다(도면에서는 접점 하나 뒤에서 선이 갈라집니다).'
+        ],
+        contacts: ['NFB:a', 'SW1:a', 'LOCK:a', 'C51:a', 'C51:b', 'CF51:a', 'CF51:b', 'UF51:a', 'UF51:b', 'DPS:a', 'DPS:b', 'AX1:a', 'AX1:b', 'AX2:a', 'AX2:b'],
+        loads: ['TIC', 'E51', 'AX2', 'BZ', 'BL', 'AX1', 'YL'],
+        inputs: ['NFB', 'SW1', 'LOCK', 'C51', 'CF51', 'UF51', 'DPS'],
+        expect: csExpect1, explain: csExplain,
+        learn: '감금 스위치를 누르면 AX2 의 b접점이 보호 줄을 끊어 AX1 이 떨어집니다. 사람이 갇히면 냉동기가 멈추고 경광등 · 부저가 울립니다.'
+      },
+      {
+        title: '냉각',
+        goal: '운전 스위치가 켜져 있고 AX1 이 붙어 있을 때, 컨트롤러가 냉각 출력(COMP)을 내면 압축기 마그네트 · 운전 램프 · 액관 전자변이 함께 켜지게 하세요. 응축기 팬은 응축 압력이 올라갔을 때만 돕니다. 압축기가 멈춰 있는 동안에는 크랭크케이스 히터가 켜져 있어야 합니다.',
+        rules: [
+          '압축기 마그네트(52C) · 운전 램프(GL) · 액관 전자변(SV)은 S/W1 → AX1 a접점 → COMP 출력을 거쳐 함께 켜집니다.',
+          '응축기 팬 마그네트(52CF)는 거기에 F.HPC 접점을 더 거칩니다.',
+          'COMP 는 컨트롤러 출력 접점입니다. 컨트롤러에 전원이 없으면 닫히지 않습니다.',
+          '크랭크케이스 히터(C.C.H)는 압축기 마그네트(52C)의 b접점으로 켭니다.'
+        ],
+        contacts: ['COMP:a', 'FHPC:a', 'FHPC:b', 'C52:a', 'C52:b'],
+        loads: ['C52', 'GL', 'SV', 'CF52', 'CCH'],
+        inputs: ['COMP', 'FHPC'],
+        expect: csExpect2, explain: csExplain,
+        learn: '크랭크케이스 히터는 압축기 마그네트의 b접점으로 켭니다. 압축기가 서 있는 동안 오일을 데워 둡니다.'
+      },
+      {
+        title: '제상 · 팬',
+        goal: '컨트롤러가 제상 출력(HEAT)을 내면 제상 히터 마그네트와 제상 램프가 켜지되, 히터 쪽 온도가 설정을 넘으면 꺼지게 하세요. 팬 출력(FAN)을 내면 쿨러 팬 마그네트가 켜집니다. 둘 다 운전 스위치와 AX1 을 거쳐야 합니다.',
+        rules: [
+          '제상 히터 마그네트(52H)와 제상 램프(RL)는 S/W1 → AX1 a접점 → HEAT 출력 → OHTC b접점을 거쳐 함께 켜집니다.',
+          '쿨러 팬 마그네트(52UF)는 S/W1 → AX1 a접점 → FAN 출력을 거칩니다.'
+        ],
+        contacts: ['HEAT:a', 'FAN:a', 'OHTC:a', 'OHTC:b'],
+        loads: ['H52', 'RL', 'UF52'],
+        inputs: ['HEAT', 'FAN', 'OHTC'],
+        expect: csExpect3, explain: csExplain,
+        learn: '냉각 · 제상 · 팬은 모두 S/W1 → AX1 a 뒤에 있습니다. 보호 장치가 하나라도 떨어지면 셋 다 멈추고 이상 램프만 켜집니다.'
+      }
+    ],
+    layout: {
+      feed: ['NFB:a'],
+      rungs: [
+        { slots: [{ c: 'C52:b', p: null }], loads: ['CCH'] },
+        { slots: [], loads: ['TIC'] },
+        { slots: [], loads: ['E51'] },
+        { slots: [{ c: 'LOCK:a', p: null }], loads: ['AX2', 'BZ', 'BL'] },
+        { slots: [{ c: 'C51:b', p: null }, { c: 'CF51:b', p: null }, { c: 'UF51:b', p: null }, { c: 'AX2:b', p: null }, { c: 'DPS:b', p: null }], loads: ['AX1'] },
+        { slots: [{ c: 'SW1:a', p: null }, { c: 'AX1:b', p: null }], loads: ['YL'] },
+        { slots: [{ c: 'SW1:a', p: null }, { c: 'AX1:a', p: null }, { c: 'COMP:a', p: null }], loads: ['C52', 'GL', 'SV'] },
+        { slots: [{ c: 'SW1:a', p: null }, { c: 'AX1:a', p: null }, { c: 'COMP:a', p: null }, { c: 'FHPC:a', p: null }], loads: ['CF52'] },
+        { slots: [{ c: 'SW1:a', p: null }, { c: 'AX1:a', p: null }, { c: 'HEAT:a', p: null }, { c: 'OHTC:b', p: null }], loads: ['H52', 'RL'] },
+        { slots: [{ c: 'SW1:a', p: null }, { c: 'AX1:a', p: null }, { c: 'FAN:a', p: null }], loads: ['UF52'] }
+      ]
+    },
+    read: [
+      '차단기를 올리면 컨트롤러(TIC1)와 EOCR 이 전원을 받고, 압축기가 서 있으니 크랭크케이스 히터가 켜집니다.',
+      '보호 줄(51C · 51CF · 51UF · AX2 b · DPS)이 모두 닫혀 있으면 운전 보조 릴레이 AX1 이 붙습니다.',
+      '운전 스위치를 켜면 AX1 a 를 지나 컨트롤러 출력 세 개(COMP · HEAT · FAN)에 전기가 대기합니다. AX1 이 떨어져 있으면 대신 이상 램프가 켜집니다.',
+      'COMP 가 닫히면 압축기 마그네트 · 운전 램프 · 액관 전자변이 함께 켜지고, 응축 압력이 올라가면 응축기 팬도 돕니다.',
+      'HEAT 가 닫히면 제상 히터와 제상 램프가 켜지고, 히터 쪽 온도가 넘으면 OHTC 가 끊습니다. FAN 이 닫히면 쿨러 팬이 돕니다.'
+    ],
+    diff: [
+      '도면은 한 접점 뒤에서 선이 여러 줄로 갈라집니다(S/W1 뒤 101번 선, AX1 a 뒤 9번 선, COMP 뒤 11번 선). 판은 갈래를 그리지 못해 줄마다 같은 접점을 다시 놓습니다. 전기로는 같습니다. 실물에서는 접점이 하나이고 그 뒤에서 선을 나눕니다.',
+      '컨트롤러 안쪽 판단은 흉내 내지 않습니다. 설명서를 구하지 못했습니다. 온도를 보고 냉각을 켜는 것, 제상 주기, 이상 판단은 컨트롤러 일이고, 화면에서는 출력 단추로 직접 켜고 끕니다. 다만 컨트롤러에 전원이 없으면 출력 접점은 닫히지 않습니다.',
+      '주회로(차단기 → 마그네트 주접점 → 열동 계전기 → 모터 쪽)는 이번 범위가 아닙니다. 과전류 · 열동 계전기는 「과부하 걸기」 단추로 떨어뜨립니다.',
+      '감금 스위치는 켜고 끄는 단추로 둡니다. 도면은 「PB(수동복귀)」로, 누르면 걸려 있고 손으로 풀어야 돌아옵니다.',
+      '압축기 EOCR 전원(51C)은 전원을 받는지만 봅니다. 전원이 끊겼을 때 그 장치의 접점이 어떻게 되는지는 다루지 않습니다.',
+      '램프 색은 도면대로입니다(GL 녹색 · RL 적색 · YL 황색 · 경광등 적색).',
+      '원본 도면 파일: 워크인 회로도 (2).jpg(제어 회로) · 워크인 회로도 (1).jpg(주회로 · 외형)'
+    ]
+  }, {
+    id: 'ds', title: '워크인 냉장고 · 동신 제어반', variant: '컨트롤러 UC-3300B(Rev 5.3) · 7.5HP',
+    verified: false, verifiedAt: null,
+    draftNote: '실물 도면을 옮긴 회로입니다. 옮겨 적은 것이 맞는지 검수 전입니다.',
+    source: '동신 Control Panel 회로도 (17.11.17) · 7.5HP',
+    devices: dsDevices,
+    env: { hps: false, int: false, suction: true, head: false, heat: false },
+    envLabels: { hps: '고압이 설정을 넘음', int: '압축기 과열', suction: '흡입 압력이 설정 이상', head: '응축 압력이 올라감', heat: '히터 쪽 온도가 설정을 넘음' },
+    limits: { feed: 3, rungs: 14, slots: 6, loads: 4 },
+    stages: [
+      {
+        title: '전원 · 보호 · 이상 표시',
+        goal: '차단기가 올라가 있으면 전원램프 · 모터 과열 방지기 · 컨트롤러가 전원을 받게 하세요. 보호 접점 다섯 개는 컨트롤러 이상 입력 줄에 이어, 하나라도 떨어지면 입력이 끊기게 합니다. 컨트롤러가 이상 출력(ALARM)을 내면 이상 릴레이(AX)가 붙고 삼색등이 초록에서 노랑으로 바뀌어야 합니다. 고내 감금 스위치를 누르면 빨강이 켜집니다.',
+        rules: [
+          '차단기(NFB)는 왼쪽 세로선(전원선)에 넣습니다. 전원램프 · 모터 과열 방지기 · 컨트롤러는 차단기만 거쳐 전원을 받습니다. 그 줄에는 접점을 넣지 않습니다.',
+          '보호 접점 다섯 개(51C · 51CF · 51UF · HPS · 49INT)는 모두 b접점으로 컨트롤러 이상 입력 줄에 직렬로 넣습니다. 냉동기 줄을 직접 끊지 않습니다.',
+          '이상 릴레이(AX)는 컨트롤러 이상 출력(ALARM)으로 붙습니다. 삼색등 노랑은 AX a접점, 초록은 AX b접점을 거칩니다.',
+          '고내 감금 스위치는 삼색등 빨강만 켭니다.',
+          '부품은 하나씩뿐입니다. 같은 접점이 필요한 줄마다 다시 넣습니다.'
+        ],
+        contacts: ['NFB:a', 'LOCK:a', 'C51:a', 'C51:b', 'CF51:a', 'CF51:b', 'UF51:a', 'UF51:b', 'HPS:a', 'HPS:b', 'INT49:a', 'INT49:b', 'ALARM:a', 'AX:a', 'AX:b'],
+        loads: ['WL', 'INTP', 'CTRL', 'ALIN', 'AX', 'TY', 'TG', 'TR'],
+        inputs: ['NFB', 'LOCK', 'C51', 'CF51', 'UF51', 'HPS', 'INT49', 'ALARM'],
+        expect: dsExpect1, explain: dsExplain,
+        learn: '동신 도면에서는 보호 장치가 냉동기 줄을 직접 끊지 않습니다. 컨트롤러 이상 입력으로 들어가고, 멈출지는 컨트롤러가 정합니다. 청솔 도면(AX1 이 직접 끊음)과 다른 점입니다. 고내 감금도 삼색등 빨강만 켭니다.'
+      },
+      {
+        title: '냉각',
+        goal: '컨트롤러가 전자변 출력(S/V)을 내면 액 전자변이 열리게 하세요. 냉각 출력(COMP)은 저압 스위치를 지나 압축기 마그네트를 켜고, 응축기 팬은 거기에 더해 응축 압력이 올라갔을 때만 돕니다. 압축기가 멈춰 있는 동안에는 크랭크케이스 히터가 켜져 있어야 합니다.',
+        rules: [
+          '액 전자변(SV)은 S/V 출력만 거칩니다.',
+          '압축기 마그네트(52C)는 COMP 출력 → LPS a접점을 거칩니다. 응축기 팬 마그네트(52CF)는 거기에 HPC a접점을 더 거칩니다.',
+          'S/V · COMP 는 컨트롤러 출력 접점입니다. 컨트롤러에 전원이 없으면 닫히지 않습니다.',
+          '크랭크케이스 히터(C.C.H)는 압축기 마그네트(52C)의 b접점으로 켭니다.'
+        ],
+        contacts: ['SVO:a', 'COMP:a', 'LPS:a', 'LPS:b', 'HPC:a', 'HPC:b', 'C52:a', 'C52:b'],
+        loads: ['SV', 'C52', 'CF52', 'CCH'],
+        inputs: ['SVO', 'COMP', 'LPS', 'HPC'],
+        expect: dsExpect2, explain: dsExplain,
+        learn: '저압 스위치는 압축기 줄과 응축기 팬 줄에 같이 걸립니다. 흡입 압력이 떨어지면 압축기와 응축기 팬이 함께 멈춥니다.'
+      },
+      {
+        title: '제상 · 팬',
+        goal: '증발기 팬 출력(U.F.M)을 내면 증발기 팬 마그네트가, 제상 출력(DEF)을 내면 제상 히터 마그네트가 켜지게 하세요. 제상 히터는 히터 쪽 온도가 설정을 넘으면 꺼져야 합니다.',
+        rules: [
+          '증발기 팬 마그네트(52UF)는 U.F.M 출력을 거칩니다.',
+          '제상 히터 마그네트(52H)는 DEF 출력 → HTC b접점을 거칩니다.'
+        ],
+        contacts: ['UFM:a', 'DEF:a', 'HTC:a', 'HTC:b'],
+        loads: ['UF52', 'H52'],
+        inputs: ['UFM', 'DEF', 'HTC'],
+        expect: dsExpect3, explain: dsExplain,
+        learn: '제상 히터 줄의 히터 온도 스위치는 b접점입니다. 온도가 설정을 넘으면 열려 히터를 끊습니다.'
+      }
+    ],
+    layout: {
+      feed: ['NFB:a'],
+      rungs: [
+        { slots: [], loads: ['WL', 'INTP', 'CTRL'] },
+        { slots: [{ c: 'C51:b', p: null }, { c: 'CF51:b', p: null }, { c: 'UF51:b', p: null }, { c: 'HPS:b', p: null }, { c: 'INT49:b', p: null }], loads: ['ALIN'] },
+        { slots: [{ c: 'ALARM:a', p: null }], loads: ['AX'] },
+        { slots: [{ c: 'LOCK:a', p: null }], loads: ['TR'] },
+        { slots: [{ c: 'AX:a', p: null }], loads: ['TY'] },
+        { slots: [{ c: 'AX:b', p: null }], loads: ['TG'] },
+        { slots: [{ c: 'C52:b', p: null }], loads: ['CCH'] },
+        { slots: [{ c: 'SVO:a', p: null }], loads: ['SV'] },
+        { slots: [{ c: 'COMP:a', p: null }, { c: 'LPS:a', p: null }], loads: ['C52'] },
+        { slots: [{ c: 'COMP:a', p: null }, { c: 'LPS:a', p: null }, { c: 'HPC:a', p: null }], loads: ['CF52'] },
+        { slots: [{ c: 'UFM:a', p: null }], loads: ['UF52'] },
+        { slots: [{ c: 'DEF:a', p: null }, { c: 'HTC:b', p: null }], loads: ['H52'] }
+      ]
+    },
+    read: [
+      '차단기를 올리면 전원램프 · 모터 과열 방지기 · 컨트롤러가 전원을 받고 삼색등 초록이 켜집니다.',
+      '보호 접점 다섯 개는 컨트롤러 이상 입력(7 · 8번)으로 들어갑니다. 냉동기 줄을 직접 끊지 않습니다.',
+      '컨트롤러가 이상 출력을 내면 AX 가 붙어 초록이 꺼지고 노랑이 켜집니다. 고내 감금 스위치는 빨강을 켭니다.',
+      '냉각 출력(COMP)은 저압 스위치를 지나 압축기 마그네트를 켜고, 응축 압력이 올라가면 HPC 를 지나 응축기 팬도 켭니다.',
+      '증발기 팬(U.F.M) · 제상(DEF) 출력은 각자 마그네트를 켜고, 제상 히터는 HTC 가 끊습니다.'
+    ],
+    diff: [
+      '도면은 한 접점 뒤에서 선이 여러 줄로 갈라집니다(LPS 뒤 3-1번 선). 판은 갈래를 그리지 못해 줄마다 같은 접점을 다시 놓습니다. 전기로는 같습니다. 실물에서는 접점이 하나이고 그 뒤에서 선을 나눕니다.',
+      '컨트롤러 안쪽 판단은 흉내 내지 않습니다. 설명서를 구하지 못했습니다. 온도를 보고 냉각을 켜는 것, 제상 주기, 이상 판단은 컨트롤러 일이고, 화면에서는 출력 단추로 직접 켜고 끕니다. 다만 컨트롤러에 전원이 없으면 출력 접점은 닫히지 않습니다.',
+      '이상 입력 줄은 도면에서 R · N 에 닿지 않습니다. 컨트롤러 7번 단자에서 나가 51C → 51CF → 51UF → HPS → 49INT 를 지나 8번으로 돌아옵니다. 판에서는 다른 줄처럼 그리지만 실물 결선은 도면대로 합니다.',
+      '주회로(차단기 → 마그네트 주접점 → 열동 계전기 → 모터 쪽)는 이번 범위가 아닙니다. 열동 계전기는 「과부하 걸기」 단추로 떨어뜨립니다.',
+      '고내 감금 스위치는 켜고 끄는 단추로 둡니다. 동신 도면에는 복귀 방식이 적혀 있지 않습니다.',
+      '모터 과열 방지기(INTP) 전원은 전원을 받는지만 봅니다. 전원이 끊겼을 때 그 장치의 접점이 어떻게 되는지는 다루지 않습니다.',
+      '전원램프(WL)는 도면에 색이 적혀 있지 않아 흰색으로 그립니다. 그 밖의 색은 도면대로입니다(삼색등 빨강 · 노랑 · 초록).',
+      '원본 도면 파일: 시스트로닉스 컨트롤러 회로도(워크인 냉장고).pdf(바로 선 사본) · 워크인 냉장고 시퀀스 회로도(동신, UC-3300B).pdf(거꾸로 스캔한 같은 도면)'
+    ]
+  }];
+
+  var BTSeqData = { parts: parts, missions: missions, equip: equip, walkin: walkin };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = BTSeqData; else window.BTSeqData = BTSeqData;
 })();

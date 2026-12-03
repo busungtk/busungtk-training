@@ -8,6 +8,9 @@
   var DEFAULT_FAIL = '기대한 동작과 다릅니다.';
   var UNSTABLE_MSG = '릴레이가 붙었다 떨어졌다를 되풀이합니다. 자기 코일의 b접점을 자기 줄에 넣지 않았는지 보세요.';
   var DEFAULT_ALLOW_MSG = '이 줄에는 넣을 수 없는 부품이 있습니다.';
+  // 접점이 없는 부하 종류. 새 부하는 여기 한곳에만 적는다(정본 13.3).
+  var LOAD_KINDS = { lamp: 1, heater: 1, motor: 1, valve: 1, buzzer: 1, unit: 1, ctrl: 1 };
+  function isLoadKind(kind) { return Object.prototype.hasOwnProperty.call(LOAD_KINDS, kind); }
 
   function parseContact(s) {
     var i = String(s).lastIndexOf(':');
@@ -37,7 +40,7 @@
     Object.keys(devices).forEach(function (id) {
       var d = devices[id];
       if (d.kind === 'switch') st.inputs[id] = d['default'] === true;
-      else if (d.kind === 'push') st.inputs[id] = false;
+      else if (d.kind === 'push' || d.kind === 'out') st.inputs[id] = false;
       else if (d.kind === 'timer') st.timers[id] = { tenths: 0, done: false };
     });
     return st;
@@ -51,6 +54,7 @@
       case 'sensor': return state.env[d.cond] === true;
       case 'trip': return state.tripped[id] === true;
       case 'relay': return state.coil[id] === true;
+      case 'out': return state.inputs[id] === true && state.coil[d.ctrl] === true;
       case 'timer': return !!(state.timers && state.timers[id] && state.timers[id].done);
       case 'fuse': return true;
       default: return false;
@@ -105,7 +109,7 @@
     var timers = {};
     Object.keys(devices).forEach(function (id) {
       var d = devices[id];
-      if (d.kind === 'lamp' || d.kind === 'heater' || d.kind === 'motor') return;
+      if (isLoadKind(d.kind)) return;
       active[id] = isActive(d, id, state);
       if (d.kind === 'timer') {
         var t = ensureTimer(state, id);
@@ -124,7 +128,7 @@
       var changed = false;
       Object.keys(devices).forEach(function (id) {
         var d = devices[id];
-        if (d.kind === 'relay') {
+        if (d.kind === 'relay' || d.kind === 'ctrl') {
           var v = r.on[id] === true;
           if ((state.coil[id] === true) !== v) { state.coil[id] = v; changed = true; }
         } else if (d.kind === 'timer' && r.on[id] !== true) {
@@ -242,7 +246,10 @@
   var LIMITS = { feed: 3, rungs: 8, slots: 6, loads: 4 };
 
   // 저장해 둔 판을 되살릴 때 쓴다. 원본은 바꾸지 않고 사본을 돌려준다.
-  function cleanBoard(board, devices) {
+  function cleanBoard(board, devices, limits) {
+    // 일부 칸만 든 한도를 받아도 나머지는 기본 한도로 채운다(빈 칸 때문에 줄이 다 버려지지 않게)
+    var lim = copyObj(LIMITS);
+    if (limits) Object.keys(limits).forEach(function (k) { if (typeof limits[k] === 'number') lim[k] = limits[k]; });
     if (!board || typeof board !== 'object' || !Array.isArray(board.feed) || !Array.isArray(board.rungs)) {
       return { feed: [], rungs: [] };
     }
@@ -252,22 +259,22 @@
       if (p.k !== 'a' && p.k !== 'b') return false;
       if (!Object.prototype.hasOwnProperty.call(devices, p.dev)) return false;
       var kind = devices[p.dev].kind;
-      if (kind === 'lamp' || kind === 'heater' || kind === 'motor') return false;
-      if (kind === 'fuse' && p.k === 'b') return false;
+      if (isLoadKind(kind)) return false;
+      if ((kind === 'fuse' || kind === 'out') && p.k === 'b') return false;
       return true;
     }
     function goodLoad(id) {
       if (typeof id !== 'string' || !Object.prototype.hasOwnProperty.call(devices, id)) return false;
       var kind = devices[id].kind;
-      return kind === 'lamp' || kind === 'heater' || kind === 'motor' || kind === 'relay' || kind === 'timer';
+      return isLoadKind(kind) || kind === 'relay' || kind === 'timer';
     }
     var feed = [];
     board.feed.forEach(function (c) { if (goodContact(c)) feed.push(c); });
-    feed = feed.slice(0, LIMITS.feed);
+    feed = feed.slice(0, lim.feed);
 
     var seen = {};
     var rungs = [];
-    for (var ri = 0; ri < board.rungs.length && rungs.length < LIMITS.rungs; ri++) {
+    for (var ri = 0; ri < board.rungs.length && rungs.length < lim.rungs; ri++) {
       var rg = board.rungs[ri];
       if (!rg || typeof rg !== 'object') continue;
       var slots = [];
@@ -279,17 +286,177 @@
         if (!c) return;
         slots.push({ c: c, p: p });
       });
-      slots = slots.slice(0, LIMITS.slots);
+      slots = slots.slice(0, lim.slots);
       var loads = [];
       (Array.isArray(rg.loads) ? rg.loads : []).forEach(function (id) {
         if (goodLoad(id) && !seen[id] && loads.indexOf(id) === -1) loads.push(id);
       });
-      loads = loads.slice(0, LIMITS.loads);
+      loads = loads.slice(0, lim.loads);
       if (!slots.length && !loads.length) continue;
       loads.forEach(function (id) { seen[id] = true; });
       rungs.push({ slots: slots, loads: loads });
     }
     return { feed: feed, rungs: rungs };
+  }
+
+  // 입력의 「동작」 값 (13.3). switch · out = 켜짐, sensor = 환경 조건, trip = 걸림.
+  function inputValue(d, id, state) {
+    if (d.kind === 'sensor') return state.env[d.cond] === true;
+    if (d.kind === 'trip') return state.tripped[id] === true;
+    return state.inputs[id] === true;
+  }
+
+  function flipAction(d, id, state) {
+    if (d.kind === 'sensor') return ['env', d.cond, !(state.env[d.cond] === true)];
+    if (d.kind === 'trip') return [state.tripped[id] === true ? 'reset' : 'trip', id];
+    return ['toggle', id];
+  }
+
+  // 표 채점의 기대값은 입력만으로 정해진다(앞 상태를 기억하지 않음). 그런데 그레이 코드 길은 상태마다
+  // 한 번만 들르므로, 계전기가 제 접점으로 자기를 붙잡는 판(자기유지)은 그 길에서 안 드러날 수 있다.
+  // 그래서 코일 사이에 고리가 있는 판은, 상태마다 고리에 든 코일 가운데 떨어져 있는 것을 하나씩
+  // 붙여 놓고 다시 안정시켜 본다(정말로 붙잡히면 기대값과 어긋난다).
+  // 고리가 없으면 어디서 시작해도 같은 자리에 서므로 더 볼 것이 없다(고친 판은 채점 시간이 늘지 않는다).
+  // (모든 코일을 한꺼번에 붙이면 앞 계전기의 b접점이 뒤 계전기를 함께 떨어뜨려 자기유지를 놓친다.)
+  var LATCH_MSG = '자기유지가 걸렸습니다. 한 번 붙은 계전기가 제 접점으로 계속 붙어 있어, 입력이 끊겨도 떨어지지 않습니다.';
+
+  function memNode(devices, dev) {
+    var d = devices[dev];
+    if (!d) return null;
+    if (d.kind === 'relay' || d.kind === 'ctrl' || d.kind === 'timer') return dev;
+    if (d.kind === 'out' && d.ctrl) return d.ctrl;
+    return null;
+  }
+
+  // edges = { 앞 코일: [그 접점이 길에 든 코일, …] } 에서 고리(제 자신 포함)에 든 코일 목록
+  function cycleNodes(edges) {
+    var index = {}, low = {}, onStack = {}, stack = [], n = 0, out = [];
+    function strong(v) {
+      index[v] = low[v] = n++;
+      stack.push(v); onStack[v] = true;
+      (edges[v] || []).forEach(function (w) {
+        if (!(w in index)) { strong(w); low[v] = Math.min(low[v], low[w]); }
+        else if (onStack[w]) low[v] = Math.min(low[v], index[w]);
+      });
+      if (low[v] !== index[v]) return;
+      var comp = [], w;
+      do { w = stack.pop(); onStack[w] = false; comp.push(w); } while (w !== v);
+      if (comp.length > 1 || (edges[v] || []).indexOf(v) !== -1) comp.forEach(function (x) { out.push(x); });
+    }
+    Object.keys(edges).forEach(function (v) { if (!(v in index)) strong(v); });
+    return out.sort();
+  }
+
+  // 사다리 판에서 고리에 든 계전기 · 컨트롤러 코일 (없으면 빈 배열)
+  function loopCoils(layout, devices) {
+    var edges = {};
+    var feedDeps = [];
+    (layout.feed || []).forEach(function (c) {
+      var n = memNode(devices, parseContact(c).dev);
+      if (n) feedDeps.push(n);
+    });
+    (layout.rungs || []).forEach(function (rg) {
+      var deps = feedDeps.slice();
+      (rg.slots || []).forEach(function (s) {
+        [s.c, s.p].forEach(function (c) {
+          if (!c) return;
+          var n = memNode(devices, parseContact(c).dev);
+          if (n) deps.push(n);
+        });
+      });
+      (rg.loads || []).forEach(function (id) {
+        if (memNode(devices, id) !== id) return;
+        deps.forEach(function (from) { (edges[from] = edges[from] || []).push(id); });
+      });
+    });
+    return coilsOnly(cycleNodes(edges), devices);
+  }
+
+  // 붙여 볼 수 있는 것은 계전기 · 컨트롤러 코일뿐(타이머는 시간을 기억하므로 표 채점 대상이 아니다)
+  function coilsOnly(list, devices) {
+    return list.filter(function (id) {
+      var d = devices[id];
+      return d && (d.kind === 'relay' || d.kind === 'ctrl');
+    });
+  }
+
+  // 지금 상태의 사본에서 코일 하나만 붙인다
+  function withCoilOn(state, id) {
+    var st = { inputs: copyObj(state.inputs), env: copyObj(state.env), tripped: copyObj(state.tripped), coil: copyObj(state.coil), timers: {} };
+    st.coil[id] = true;
+    Object.keys(state.timers || {}).forEach(function (t) {
+      st.timers[t] = { tenths: state.timers[t].tenths, done: state.timers[t].done };
+    });
+    if ('shorted' in state) st.shorted = state.shorted ? state.shorted.slice() : null;
+    return st;
+  }
+
+  // 입력 n 개의 2^n 가지를 그레이 코드로(한 번에 입력 하나만 바꿔) 모두 지나며 부하를 견준다.
+  // step(k) 는 상태를 k 개 더 돌리고, 끝났으면 결과를 아직이면 null 을 돌려준다.
+  function tableRunner(task, layout) {
+    var devices = task.devices;
+    var inputs = task.inputs;
+    var state = initState(devices, task.env);
+    var totalStates = Math.pow(2, inputs.length);
+    var i = 0;
+    var result = null;
+    var cands = loopCoils(layout, devices);
+
+    function compare(r, want, v, prefix) {
+      for (var k = 0; k < task.loads.length; k++) {
+        var lid = task.loads[k];
+        var w = want[lid] === true;
+        if ((r.on[lid] === true) !== w) {
+          var msg = task.explain(lid, w, v, task.mode);
+          return { pass: false, message: prefix ? prefix + ' ' + msg : msg, unstable: false, at: i, v: v };
+        }
+      }
+      return null;
+    }
+
+    function visit() {
+      var r;
+      if (i === 0) {
+        r = settle(layout, devices, state, null);
+      } else {
+        var prev = (i - 1) ^ ((i - 1) >> 1);
+        var g = i ^ (i >> 1);
+        var bit = 0;
+        while (((prev ^ g) >> bit) !== 1) bit++;
+        var id = inputs[bit];
+        r = apply(layout, devices, state, flipAction(devices[id], id, state), null);
+      }
+      var v = {};
+      inputs.forEach(function (id) { v[id] = inputValue(devices[id], id, state); });
+      if (r.unstable) return { pass: false, message: UNSTABLE_MSG, unstable: true, at: i, v: v };
+      var want = task.expect(v);
+      var bad = compare(r, want, v, '');
+      for (var c = 0; !bad && c < cands.length; c++) {
+        if (state.coil[cands[c]] === true) continue;
+        var hr = settle(layout, devices, withCoilOn(state, cands[c]), null);
+        if (hr.unstable) return { pass: false, message: UNSTABLE_MSG, unstable: true, at: i, v: v };
+        bad = compare(hr, want, v, LATCH_MSG);
+      }
+      return bad;
+    }
+
+    return {
+      step: function (n) {
+        for (var c = 0; c < n && !result; c++) {
+          var bad = visit();
+          if (bad) result = bad;
+          else if (++i >= totalStates) result = { pass: true };
+        }
+        return result;
+      }
+    };
+  }
+
+  function runTable(task, layout) {
+    var runner = tableRunner(task, layout);
+    var r = null;
+    while (!r) r = runner.step(4096);
+    return r;
   }
 
   var BTSeq = {
@@ -304,6 +471,14 @@
     runLayoutChecks: runLayoutChecks,
     cleanBoard: cleanBoard,
     LIMITS: LIMITS,
+    LATCH_MSG: LATCH_MSG,
+    loopCoils: loopCoils,
+    cycleNodes: cycleNodes,
+    coilsOnly: coilsOnly,
+    withCoilOn: withCoilOn,
+    LOAD_KINDS: LOAD_KINDS,
+    tableRunner: tableRunner,
+    runTable: runTable,
     // 그리기 계산(sequence-net.js)이 같은 규칙을 불러 쓰도록 내보내기만 더한다
     isActive: isActive,
     ensureTimer: ensureTimer,

@@ -1504,6 +1504,7 @@
         try { r = runner.step(CHUNK); } catch (e) {
           setBusy(false); gradeJudge.clear();
           fb.judge.show('bad', '', ERR_TEXT);
+          flushPassed();
           return;
         }
         if (!r) { setTimeout(tick, 0); return; }
@@ -1512,7 +1513,7 @@
         finish(k, r);
         // 채점 중 판을 잠그면 채점 단추의 초점이 빠지므로 돌려놓는다
         if (gradeBtn && (!document.activeElement || document.activeElement === document.body)) { try { gradeBtn.focus(); } catch (e) {} }
-        if (pendingPassed) { pendingPassed = false; syncPassed(); }
+        flushPassed();
       })();
     }
     function finish(k, r) {
@@ -1620,7 +1621,7 @@
     function build(index) {
       destroyAll();
       wk = list[index];
-      peeked = false; restState = ''; lastSaved = ''; warnedStore = false;
+      peeked = false; restState = ''; lastSaved = ''; warnedStore = false; pendingPassed = false;
       donePassed = computeDone();
       view = Math.min(donePassed, nStages() - 1);
 
@@ -1698,8 +1699,10 @@
     split.grid.addEventListener('sq-pane-hide', function () {
       if (!fb) return;
       fb.pause();
-      if (busy) { token++; setBusy(false); gradeJudge.clear(); renderNext(); }
+      if (busy) { token++; setBusy(false); gradeJudge.clear(); renderNext(); flushPassed(); }
     });
+    // 채점 중에 미뤄 둔 학습자 기록 알림을 채점이 끝나거나 멈춘 뒤 한 번 반영한다
+    function flushPassed() { if (pendingPassed) { pendingPassed = false; syncPassed(); } }
     window.addEventListener('pagehide', function () { destroyAll(); split.destroy(); });
     function syncPassed() {
       if (!fb) return;

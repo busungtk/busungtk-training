@@ -303,7 +303,12 @@
     runChecks: runChecks,
     runLayoutChecks: runLayoutChecks,
     cleanBoard: cleanBoard,
-    LIMITS: LIMITS
+    LIMITS: LIMITS,
+    // 그리기 계산(sequence-net.js)이 같은 규칙을 불러 쓰도록 내보내기만 더한다
+    isActive: isActive,
+    ensureTimer: ensureTimer,
+    UNSTABLE_MSG: UNSTABLE_MSG,
+    DEFAULT_FAIL: DEFAULT_FAIL
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = BTSeq; else window.BTSeq = BTSeq;

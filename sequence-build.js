@@ -535,7 +535,7 @@ var BTSeqBuild = (function () {
       if (mode !== 'edit') return;
       ops.hints(board, devices).forEach(function (t) { h('p', null, hintEl, t); });
     }
-    function cleanNow() { return E().cleanBoard(board, devices); }
+    function cleanNow() { return E().cleanBoard(board, devices, limits); }
 
     function keyExists(d, key) {
       var m = /^([fcpl])\.(.*)$/.exec(key);
@@ -729,7 +729,7 @@ var BTSeqBuild = (function () {
         if (r.pass) fb.judge.show('ok', '통과', b.learn + ' 아래에 완성 회로가 열렸습니다. 만든 회로와 견주어 보세요.');
         else fb.judge.show('bad', '', r.message);
         // 통과한 뒤에는 기록을 건드리지 않는다(만든 판으로 이것저것 해 보다가 통과가 오답으로 덮이지 않게)
-        if (!u.isPassed(REC_KEY)) u.record(EQUIP_UNIT, REC_KEY, !!r.pass, note);
+        if (!u.isPassed(REC_KEY)) u.record(EQUIP_UNIT, REC_KEY, !!r.pass, note, true);
         if (r.pass && hooks && hooks.onPass) hooks.onPass();
       }
     });

@@ -221,6 +221,61 @@
     }
   ];
 
+  // 보온배식대 직접 만들기의 checks 64개 (정본 10절). 입력 4개의 모든 조합을 한 번에 하나씩 바꾸며 지난다.
+  function bainMarieChecks() {
+    var MSG = {
+      glOff: '차단기와 스위치가 켜져 있는데 전원램프가 안 켜집니다. 전원램프를 판에 넣었는지, 그 줄에 다른 접점이 들어 있지 않은지 보세요.',
+      glElb: '차단기가 내려가 있는데 전원램프가 켜져 있습니다. 차단기는 왼쪽 세로선(전원선)에 넣으세요.',
+      glSw: '스위치가 꺼져 있는데 전원램프가 켜져 있습니다. 스위치는 왼쪽 세로선(전원선)에 넣으세요.',
+      heatOff: '차단기와 스위치가 켜져 있고, 물이 있고, 설정 온도 아래인데 히터가 안 켜집니다. 히터 2개가 모두 판에 있는지, 접점의 a · b 를 바르게 골랐는지 보세요.',
+      heatElb: '차단기가 내려가 있는데 히터가 켜집니다. 차단기는 왼쪽 세로선(전원선)에 넣으세요.',
+      heatSw: '스위치가 꺼져 있는데 히터가 켜집니다. 스위치는 왼쪽 세로선(전원선)에 넣으세요.',
+      heatWater: '수조에 물이 없는데 히터가 켜집니다. 이대로면 히터가 탑니다. 플로트 스위치 접점이 히터 줄에 직렬로 들어 있는지, a · b 를 바르게 골랐는지 보세요.',
+      heatHot: '설정 온도에 닿았는데 히터가 안 꺼집니다. 이대로면 물이 끓습니다. 온도조절기 접점이 히터 줄에 직렬로 들어 있는지, a · b 를 바르게 골랐는지 보세요.',
+      rl: '작동램프는 히터에 전기가 가는 동안만 켜져야 합니다. 히터와 같은 줄 끝에 나란히 붙이세요.',
+      fuse: '과열퓨즈가 끊어졌는데 히터나 작동램프에 전기가 갑니다. 과열퓨즈 접점이 히터 줄에 직렬로 들어 있는지 보세요. 다른 접점과 나란히 두면 전기가 그쪽으로 돌아갑니다.'
+    };
+    var out = [];
+    var gray = function (i) { return i ^ (i >> 1); };
+    // 입력 비트: 0 SW 켜짐 · 1 온도 도달 · 2 물 없음 · 3 차단기 내림 (처음 상태에서 뒤집을지)
+    var actionFor = function (bit, mask) {
+      var v = (mask & (1 << bit)) !== 0;
+      if (bit === 0) return [v ? 'on' : 'off', 'SW'];
+      if (bit === 1) return ['env', 'hot', v];
+      if (bit === 2) return ['env', 'water', !v];
+      return [v ? 'off' : 'on', 'ELB'];
+    };
+    var lastMask = 0;
+    for (var pass = 0; pass < 2; pass++) {
+      var base = lastMask; // 이번 바퀴를 시작하는 상태
+      for (var i = 0; i < 16; i++) {
+        var mask = base ^ gray(i);
+        var act = null;
+        if (i > 0) {
+          var diff = gray(i) ^ gray(i - 1);
+          var bit = diff === 1 ? 0 : diff === 2 ? 1 : diff === 4 ? 2 : 3;
+          act = actionFor(bit, mask);
+        }
+        var sw = (mask & 1) !== 0;
+        var hot = (mask & 2) !== 0;
+        var noWater = (mask & 4) !== 0;
+        var elbDown = (mask & 8) !== 0;
+        var gl = !elbDown && sw;
+        var heat = gl && !noWater && !hot;
+        var heatOffWhy = elbDown ? MSG.heatElb : !sw ? MSG.heatSw : noWater ? MSG.heatWater : MSG.heatHot;
+        if (pass === 0) {
+          out.push({ 'do': act ? [act] : [], expect: { GL: gl }, fail: gl ? MSG.glOff : (elbDown ? MSG.glElb : MSG.glSw) });
+          out.push({ 'do': [], expect: { H1: heat, H2: heat }, fail: heat ? MSG.heatOff : heatOffWhy });
+          out.push({ 'do': [], expect: { RL: heat }, fail: MSG.rl });
+        } else {
+          out.push({ 'do': act ? [act] : [], faults: [{ dev: 'FU', mode: 'open' }], expect: { H1: false, H2: false, RL: false }, fail: MSG.fuse });
+        }
+        if (i === 15) lastMask = mask;
+      }
+    }
+    return out;
+  }
+
   var equip = [
     {
       id: 'bain-marie',
@@ -232,8 +287,8 @@
       devices: {
         ELB: { kind: 'switch', label: '누전차단기', 'default': true },
         SW: { kind: 'switch', label: '스위치', 'default': false },
-        FS: { kind: 'sensor', label: '플로트 스위치', cond: 'water' },
-        TC: { kind: 'sensor', label: '온도조절기', cond: 'hot' },
+        FS: { kind: 'sensor', label: '플로트 스위치', cond: 'water', contactLabel: { a: '물이 있으면 닫힘', b: '물이 없으면 닫힘' } },
+        TC: { kind: 'sensor', label: '온도조절기', cond: 'hot', contactLabel: { a: '설정 온도에 닿으면 닫힘', b: '설정 온도 아래면 닫힘' } },
         FU: { kind: 'fuse', label: '과열퓨즈' },
         GL: { kind: 'lamp', label: '전원램프', color: 'green' },
         H1: { kind: 'heater', label: '히터 1' },
@@ -243,6 +298,21 @@
       env: { water: true, hot: false },
       envLabels: { water: '수조에 물 있음', hot: '설정 온도에 도달' },
       controls: ['SW', 'env:water', 'env:hot'],
+      build: {
+        goal: '부품 상자의 부품으로 보온배식대 회로를 만드세요. 차단기와 스위치가 켜져 있고, 수조에 물이 있고, 물이 설정 온도보다 차가울 때만 히터 2개가 켜져야 합니다.',
+        rules: [
+          '전원램프(녹색)는 차단기와 스위치가 켜져 있으면 켜집니다.',
+          '히터는 물이 없거나, 설정 온도에 닿았거나, 과열퓨즈가 끊어지면 꺼집니다.',
+          '작동램프(적색)는 히터에 전기가 가는 동안만 켜집니다.',
+          '부품은 하나씩뿐입니다. 차단기와 스위치를 왼쪽 세로선(전원선)에 넣으면 모든 줄에 걸립니다.'
+        ],
+        contacts: ['ELB:a', 'SW:a', 'FS:a', 'FS:b', 'TC:a', 'TC:b', 'FU:a'],
+        loads: ['GL', 'H1', 'H2', 'RL'],
+        once: true,
+        controls: ['ELB', 'SW', 'env:water', 'env:hot', 'fuse:FU'],
+        learn: '전원 쪽(차단기 · 스위치)은 모든 줄 앞에, 안전장치(플로트 · 온도조절기 · 과열퓨즈)는 히터 줄에 직렬로 들어갑니다. 하나라도 열리면 히터가 꺼집니다.',
+        checks: bainMarieChecks()
+      },
       layout: {
         feed: ['ELB:a', 'SW:a'],
         rungs: [

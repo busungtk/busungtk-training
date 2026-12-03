@@ -210,18 +210,23 @@
         return { pass: false, failedIndex: -1, message: rd.allowMsg || DEFAULT_ALLOW_MSG, unstable: false };
       }
     }
-    var layout = missionLayout(mission, placement);
-    var state = initState(mission.devices, mission.env);
-    for (var i = 0; i < mission.checks.length; i++) {
-      var ck = mission.checks[i];
+    return runLayoutChecks(mission, missionLayout(mission, placement));
+  }
+
+  // task = { devices, env, checks }. check 의 faults 는 그 check 의 do 와 판정에만 걸린다.
+  function runLayoutChecks(task, layout) {
+    var state = initState(task.devices, task.env);
+    for (var i = 0; i < task.checks.length; i++) {
+      var ck = task.checks[i];
+      var faults = ck.faults || null;
       var r = null;
       var acts = ck['do'] || [];
       for (var a = 0; a < acts.length; a++) {
-        r = apply(layout, mission.devices, state, acts[a], null);
+        r = apply(layout, task.devices, state, acts[a], faults);
         if (r.unstable) return { pass: false, failedIndex: i, message: UNSTABLE_MSG, unstable: true };
       }
       if (!r) {
-        r = settle(layout, mission.devices, state, null);
+        r = settle(layout, task.devices, state, faults);
         if (r.unstable) return { pass: false, failedIndex: i, message: UNSTABLE_MSG, unstable: true };
       }
       var ids = Object.keys(ck.expect);
@@ -234,6 +239,59 @@
     return { pass: true, failedIndex: -1, message: '', unstable: false };
   }
 
+  var LIMITS = { feed: 3, rungs: 8, slots: 6, loads: 4 };
+
+  // 저장해 둔 판을 되살릴 때 쓴다. 원본은 바꾸지 않고 사본을 돌려준다.
+  function cleanBoard(board, devices) {
+    if (!board || typeof board !== 'object' || !Array.isArray(board.feed) || !Array.isArray(board.rungs)) {
+      return { feed: [], rungs: [] };
+    }
+    function goodContact(c) {
+      if (typeof c !== 'string') return false;
+      var p = parseContact(c);
+      if (p.k !== 'a' && p.k !== 'b') return false;
+      if (!Object.prototype.hasOwnProperty.call(devices, p.dev)) return false;
+      var kind = devices[p.dev].kind;
+      if (kind === 'lamp' || kind === 'heater' || kind === 'motor') return false;
+      if (kind === 'fuse' && p.k === 'b') return false;
+      return true;
+    }
+    function goodLoad(id) {
+      if (typeof id !== 'string' || !Object.prototype.hasOwnProperty.call(devices, id)) return false;
+      var kind = devices[id].kind;
+      return kind === 'lamp' || kind === 'heater' || kind === 'motor' || kind === 'relay' || kind === 'timer';
+    }
+    var feed = [];
+    board.feed.forEach(function (c) { if (goodContact(c)) feed.push(c); });
+    feed = feed.slice(0, LIMITS.feed);
+
+    var seen = {};
+    var rungs = [];
+    for (var ri = 0; ri < board.rungs.length && rungs.length < LIMITS.rungs; ri++) {
+      var rg = board.rungs[ri];
+      if (!rg || typeof rg !== 'object') continue;
+      var slots = [];
+      (Array.isArray(rg.slots) ? rg.slots : []).forEach(function (s) {
+        if (!s || typeof s !== 'object') return;
+        var c = goodContact(s.c) ? s.c : null;
+        var p = goodContact(s.p) ? s.p : null;
+        if (!c && p) { c = p; p = null; }
+        if (!c) return;
+        slots.push({ c: c, p: p });
+      });
+      slots = slots.slice(0, LIMITS.slots);
+      var loads = [];
+      (Array.isArray(rg.loads) ? rg.loads : []).forEach(function (id) {
+        if (goodLoad(id) && !seen[id] && loads.indexOf(id) === -1) loads.push(id);
+      });
+      loads = loads.slice(0, LIMITS.loads);
+      if (!slots.length && !loads.length) continue;
+      loads.forEach(function (id) { seen[id] = true; });
+      rungs.push({ slots: slots, loads: loads });
+    }
+    return { feed: feed, rungs: rungs };
+  }
+
   var BTSeq = {
     parseContact: parseContact,
     initState: initState,
@@ -242,7 +300,10 @@
     apply: apply,
     missionLayout: missionLayout,
     canPlace: canPlace,
-    runChecks: runChecks
+    runChecks: runChecks,
+    runLayoutChecks: runLayoutChecks,
+    cleanBoard: cleanBoard,
+    LIMITS: LIMITS
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = BTSeq; else window.BTSeq = BTSeq;

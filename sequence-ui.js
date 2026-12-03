@@ -12,6 +12,14 @@
   var passedFor = null;
   var passedListeners = [];
 
+  // sequence-build.js 가 부를 때 읽어 가는 것들(함수 선언은 끌어올려지므로 맨 위에서 내놓는다)
+  window.BTSeqUI = {
+    el: el, h: h, keys: keys, parseC: parseC, partSym: partSym, drawLadder: drawLadder,
+    LivePanel: LivePanel, makeJudge: makeJudge, record: record, who: who,
+    isPassed: function (key) { return !!passed[key]; },
+    onPassed: function (fn) { passedListeners.push(fn); }
+  };
+
   // ───────── 작은 도구 ─────────
   function el(tag, attrs, parent, text) {
     var n = document.createElementNS(NS, tag);
@@ -91,7 +99,8 @@
   }
 
   // ───────── 회로판 그리기 (절 2·3 공통) ─────────
-  // opts: { showLive, editable, probe, tags, locked, focusKey, onSlot(ri,si,which,e), onProbe(key,value,e) }
+  // opts: { showLive, editable, probe, tags, locked, focusKey, onSlot(ri,si,which,e), onProbe(key,value,e),
+  //         free: { onFeed(i,e), onLoad(ri,j,e), maxLoads } — 자유 판(editable 일 때만). 없으면 지금까지와 똑같이 그린다 }
   function hitGroup(parent, key, label, rect, fn) {
     var g = el('g', { 'class': 'sq-hit', 'data-k': key, role: 'button', tabindex: '0', 'aria-label': label }, parent);
     el('rect', { x: rect[0], y: rect[1], width: rect[2], height: rect[3], rx: 4, 'class': 'sq-hitrect' }, g);
@@ -142,6 +151,7 @@
     var probe = !!(opts.probe && res);
     var tags = opts.tags || {};
     var locked = opts.locked || {};
+    var free = (opts.free && edit) ? opts.free : null;
     devices = devices || {};
     var feed = layout.feed || [];
     var rungs = layout.rungs || [];
@@ -166,12 +176,15 @@
       var anyP = r.slots.some(function (s) { return !!s.p; });
       var slotH = anyP ? 182 : (edit ? 124 : 104);
       var loadH = (r.loads.length - 1) * LOADGAP + 110;
+      if (free) loadH = (Math.max(r.loads.length, 1) - 1) * LOADGAP + 110;
       var hh = Math.max(slotH, loadH);
       rungTop.push(y); rungH.push(hh);
       y += hh;
     });
     var lastR = rungs.length - 1;
-    var railEnd = lastR >= 0 ? rungTop[lastR] + 34 + (rungs[lastR].loads.length - 1) * LOADGAP + 40 : TOP + feed.length * FEEDH + 10;
+    var lastLoads = lastR >= 0 ? rungs[lastR].loads.length : 0;
+    if (free) lastLoads = Math.max(lastLoads, 1);
+    var railEnd = lastR >= 0 ? rungTop[lastR] + 34 + (lastLoads - 1) * LOADGAP + 40 : TOP + feed.length * FEEDH + 10;
     var svgH = Math.max(y + 14, railEnd + 20);
 
     svg.setAttribute('viewBox', '0 0 ' + svgW + ' ' + svgH);
@@ -193,16 +206,27 @@
     // 왼쪽 세로선과 feed 접점
     var railY0 = TOP;
     feed.forEach(function (c, i) {
+      var cy = TOP + i * FEEDH + FEEDH / 2;
+      if (free && !c) {
+        // 자유 판: 전원선 끝의 빈 자리
+        wire(L, cy - FEEDH / 2, L, cy - 14, false);
+        wire(L, cy + 14, L, cy + FEEDH / 2, false);
+        var gE = hitGroup(svg, 'f.' + i, '전원선 빈 자리. 부품을 고른 뒤 누르면 접점을 넣습니다', [L - 20, cy - 20, 128, 40], function (e) { free.onFeed(i, e); });
+        el('rect', { x: L - 20, y: cy - 14, width: 40, height: 28, rx: 4, 'class': 'sq-empty' }, gE);
+        el('text', { x: L + 28, y: cy + 4, 'class': 'sq-sm' }, gE, '전원선 빈 자리');
+        return;
+      }
       var pc = parseC(c), dev = devices[pc.dev] || {};
       var fr = res && res.feed && res.feed[i];
-      var cy = TOP + i * FEEDH + FEEDH / 2;
       wire(L, cy - FEEDH / 2, L, cy - 10, live && fr && fr.in);
       wire(L, cy + 10, L, cy + FEEDH / 2, live && fr && fr.out);
-      var g = el('g', { transform: 'translate(' + L + ',' + cy + ') rotate(90)' }, svg);
+      var fp = svg;
+      if (free) fp = hitGroup(svg, 'f.' + i, '전원선 ' + (dev.label || pc.dev) + ' ' + pc.k + '접점. 부품을 고르고 누르면 바꾸고, 고른 것 없이 누르면 뺍니다', [L - 14, cy - FEEDH / 2 + 6, 190, FEEDH - 12], function (e) { free.onFeed(i, e); });
+      var g = el('g', { transform: 'translate(' + L + ',' + cy + ') rotate(90)' }, fp);
       contactBars(g, 0, 0, pc.k, live && fr && fr.out);
-      el('text', { x: L + 22, y: cy - 1, 'class': 'sq-strong' }, svg, dev.label || pc.dev);
+      el('text', { x: L + 22, y: cy - 1, 'class': 'sq-strong' }, fp, dev.label || pc.dev);
       var cl = dev.contactLabel && dev.contactLabel[pc.k];
-      if (cl) el('text', { x: L + 22, y: cy + 13, 'class': 'sq-sm' }, svg, cl);
+      if (cl) el('text', { x: L + 22, y: cy + 13, 'class': 'sq-sm' }, fp, cl);
     });
     var feedBottom = TOP + feed.length * FEEDH;
     if (!feed.length) wire(L, railY0, L, railEnd, live && res.rail);
@@ -243,7 +267,7 @@
         var gC;
         if (edit) {
           var lockC = !!locked[keyC];
-          var labC = '줄 ' + (ri + 1) + ' 칸 ' + (si + 1) + ': ' + (pc ? ((dev.label || pc.dev) + ' ' + pc.k + '접점' + (lockC ? ', 고정됨' : '. 누르면 뺍니다')) : '빈 칸. 부품을 고른 뒤 누르면 넣습니다');
+          var labC = '줄 ' + (ri + 1) + ' 칸 ' + (si + 1) + ': ' + (pc ? ((dev.label || pc.dev) + ' ' + pc.k + '접점' + (lockC ? ', 고정됨' : (free ? '. 부품을 고르고 누르면 바꾸고, 고른 것 없이 누르면 뺍니다' : '. 누르면 뺍니다'))) : '빈 칸. 부품을 고른 뒤 누르면 넣습니다');
           gC = hitGroup(svg, 'c.' + keyC, labC, rectC, function (e) { if (opts.onSlot) opts.onSlot(ri, si, 'c', e); });
         } else {
           gC = el('g', null, svg);
@@ -270,7 +294,7 @@
           var gP;
           if (edit) {
             var lockP = !!locked[keyP];
-            var labP = '줄 ' + (ri + 1) + ' 칸 ' + (si + 1) + ' 나란히: ' + (devP.label || pp.dev) + ' ' + pp.k + '접점' + (lockP ? ', 고정됨' : '. 누르면 뺍니다');
+            var labP = '줄 ' + (ri + 1) + ' 칸 ' + (si + 1) + ' 나란히: ' + (devP.label || pp.dev) + ' ' + pp.k + '접점' + (lockP ? ', 고정됨' : (free ? '. 부품을 고르고 누르면 바꾸고, 고른 것 없이 누르면 뺍니다' : '. 누르면 뺍니다'));
             gP = hitGroup(svg, 'p.' + keyP, labP, [slotX + 22, pY - 24, W - 44, 48], function (e) { if (opts.onSlot) opts.onSlot(ri, si, 'p', e); });
           } else {
             gP = el('g', null, svg);
@@ -280,7 +304,7 @@
           var clP = devP.contactLabel && devP.contactLabel[pp.k];
           if (clP) el('text', { x: cx, y: pY + 44, 'text-anchor': 'middle', 'class': 'sq-sm' }, gP, clP);
           if (edit && locked[keyP]) drawLock(svg, slotX + W - 26, pY - 30);
-        } else if (edit && !locked[keyP]) {
+        } else if (edit && !locked[keyP] && !(free && !slot.c)) {   // 자유 판의 빈 칸에는 나란히 자리를 그리지 않는다
           var gA = hitGroup(svg, 'p.' + keyP, '줄 ' + (ri + 1) + ' 칸 ' + (si + 1) + ' 아래에 나란히 칸 넣기', [cx - 38, yc + 56, 76, 26], function (e) { if (opts.onSlot) opts.onSlot(ri, si, 'p', e); });
           el('rect', { x: cx - 36, y: yc + 58, width: 72, height: 22, rx: 4, 'class': 'sq-addbtn' }, gA);
           el('text', { x: cx, y: yc + 73, 'text-anchor': 'middle', 'class': 'sq-sm' }, gA, '＋ 나란히');
@@ -301,8 +325,10 @@
         var hw = (dev.kind === 'heater') ? 24 : (dev.kind === 'motor' ? 19 : 18);
         wire(busX, ly, lx - hw, ly, live && powered);
         wire(lx + hw, ly, Rx, ly, live && powered);
-        loadSym(svg, lx, ly, dev, id, on);
-        el('text', { x: lx, y: ly + 34, 'text-anchor': 'middle' }, svg, dev.label || id);
+        var lp = svg;
+        if (free) lp = hitGroup(svg, 'l.' + ri + '.' + j, (dev.label || id) + ' 부하. 부품을 고르고 누르면 바꾸고, 고른 것 없이 누르면 뺍니다', [lx - 40, ly - 22, 80, 62], function (e) { free.onLoad(ri, j, e); });
+        loadSym(lp, lx, ly, dev, id, on);
+        el('text', { x: lx, y: ly + 34, 'text-anchor': 'middle' }, lp, dev.label || id);
         var ty = ly + 48;
         if (res && res.timers && res.timers[id]) {
           var t = res.timers[id];
@@ -312,6 +338,23 @@
         if (on && dev.kind === 'motor') el('text', { x: lx, y: ty, 'text-anchor': 'middle', 'class': 'sq-onlabel' }, svg, '도는 중');
         if (probe) drawProbe(busX + 34, ly, 'l.' + id, powered, (dev.label || id) + ' 입구');
       });
+
+      if (free) {
+        if (!nL) {
+          // 부하 자리(부하가 없는 줄)
+          wire(busX, yc, lx - 30, yc, false);
+          wire(lx + 30, yc, Rx, yc, false);
+          var gS = hitGroup(svg, 'l.' + ri + '.-1', '줄 ' + (ri + 1) + ' 부하 자리. 램프 · 히터 · 모터 · 코일을 고른 뒤 누르면 넣습니다', [lx - 36, yc - 24, 72, 48], function (e) { free.onLoad(ri, -1, e); });
+          el('rect', { x: lx - 30, y: yc - 20, width: 60, height: 40, rx: 4, 'class': 'sq-empty' }, gS);
+          el('text', { x: lx, y: yc + 4, 'text-anchor': 'middle', 'class': 'sq-sm' }, gS, '부하 자리');
+        } else if (free.maxLoads == null || nL < free.maxLoads) {
+          // 마지막 부하 아래의 「＋ 부하」
+          var ay = yc + (nL - 1) * LOADGAP + 42;
+          var gAL = hitGroup(svg, 'l.' + ri + '.-1', '줄 ' + (ri + 1) + ' 부하 더하기. 램프 · 히터 · 모터 · 코일을 고른 뒤 누르면 넣습니다', [lx - 38, ay - 2, 76, 26], function (e) { free.onLoad(ri, -1, e); });
+          el('rect', { x: lx - 36, y: ay, width: 72, height: 22, rx: 4, 'class': 'sq-addbtn' }, gAL);
+          el('text', { x: lx, y: ay + 15, 'text-anchor': 'middle', 'class': 'sq-sm' }, gAL, '＋ 부하');
+        }
+      }
 
       if (probe) {
         rung.slots.forEach(function (slot, si) {
@@ -380,6 +423,27 @@
       refreshCtrls();
     }
 
+    // 같은 종류의 조작 단추(trip: · fuse:)가 둘 이상이면 부품 이름을 앞에 붙여 구분한다
+    function nameBefore(c, id) {
+      var pre = c.slice(0, c.indexOf(':') + 1);
+      var n = (cfg.controls || []).filter(function (x) { return x.indexOf(pre) === 0; }).length;
+      return n > 1 ? ((cfg.devices[id] && cfg.devices[id].label) || id) + ' · ' : '';
+    }
+    function fuseCut(id) {
+      for (var i = 0; i < faults.length; i++) if (faults[i].dev === id && faults[i].mode === 'open') return true;
+      return false;
+    }
+    function toggleFuse(id) {
+      if (dead) return;
+      var next = faults.filter(function (f) { return !(f.dev === id && f.mode === 'open'); });
+      if (next.length === faults.length) next.push({ dev: id, mode: 'open' });
+      faults = next;
+      result = window.BTSeq.settle(cfg.layout, cfg.devices, state, faults);
+      tags = {};
+      render(null);
+      refreshCtrls();
+    }
+
     function buildControls() {
       var host = cfg.ctrlEl;
       host.textContent = '';
@@ -396,7 +460,8 @@
         }
         if (c.indexOf('trip:') === 0) {
           var tid = c.slice(5);
-          var tb = h('button', null, host, '과부하 걸기');
+          var tpre = nameBefore(c, tid);
+          var tb = h('button', null, host, tpre + '과부하 걸기');
           tb.type = 'button';
           tb.setAttribute('aria-label', ((cfg.devices[tid] && cfg.devices[tid].label) || tid) + ' 과부하 걸기 또는 풀기');
           tb.addEventListener('click', function () {
@@ -405,8 +470,22 @@
           });
           refreshers.push(function (st) {
             var t = !!(st.tripped && st.tripped[tid]);
-            tb.textContent = t ? '과부하 풀기' : '과부하 걸기';
+            tb.textContent = tpre + (t ? '과부하 풀기' : '과부하 걸기');
             tb.setAttribute('aria-pressed', t ? 'true' : 'false');
+          });
+          return;
+        }
+        if (c.indexOf('fuse:') === 0) {
+          var fid = c.slice(5);
+          var fpre = nameBefore(c, fid);
+          var fb = h('button', null, host, fpre + '과열퓨즈 끊기');
+          fb.type = 'button';
+          fb.setAttribute('aria-label', ((cfg.devices[fid] && cfg.devices[fid].label) || fid) + ' 끊기 또는 새것으로 바꾸기');
+          fb.addEventListener('click', function () { toggleFuse(fid); });
+          refreshers.push(function () {
+            var cut = fuseCut(fid);
+            fb.textContent = fpre + (cut ? '과열퓨즈 새것으로' : '과열퓨즈 끊기');
+            fb.setAttribute('aria-pressed', cut ? 'true' : 'false');
           });
           return;
         }
@@ -827,16 +906,27 @@
     var D = window.BTSeqData;
     var equips = D.equip || [];
     var UNIT = 'seq:equip';
-    var eq = null, livePanel = null, quizPanel = null;
+    var eq = null, livePanel = null, quizPanel = null, buildPanel = null;
+    var restHost = null;       // 켜 보기·고장 찾기를 붙이는 자리(설비에 build 가 있을 때만 따로 둔다)
+    var restState = '', peeked = false;   // restState: '' 아직 · 'fold' 접힘 · 'open' 열림
     root.textContent = '';
 
     var note = h('p', 'sq-note', null);
     var head = h('div', 'sq-equiphead', root);
     var body = h('div', null, root);
 
-    function destroyAll() {
+    function destroyRest() {
       if (livePanel) { livePanel.destroy(); livePanel = null; }
       if (quizPanel) { quizPanel.destroy(); quizPanel = null; }
+    }
+    function destroyAll() {
+      destroyRest();
+      if (buildPanel) { buildPanel.destroy(); buildPanel = null; }
+    }
+    function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+    function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+    function builtUnlocked() {
+      return !!passed['seq:equip#bm-build'] || lsGet('bt-seq-built-' + eq.id) === '1';
     }
     function faultById(id) {
       for (var i = 0; i < eq.faults.length; i++) if (eq.faults[i].id === id) return eq.faults[i];
@@ -861,14 +951,58 @@
       if (eq.verified === false && eq.draftNote) h('p', null, body, eq.draftNote);
       if (eq.source) h('p', 'src', body, eq.source);
 
-      buildLiveBlock();
-      buildQuizBlock();
+      restState = ''; peeked = false;
+      if (eq.build && window.BTSeqBuild) {
+        // 직접 만들기 → [완성 회로 접어 두기 또는 켜 보기 → 고장 찾기]
+        var buildHost = h('div', null, body);
+        restHost = h('div', null, body);
+        buildPanel = window.BTSeqBuild.equipBuild(buildHost, eq, { onPass: function () {
+          lsSet('bt-seq-built-' + eq.id, '1');
+          settleRest();
+        } });
+        settleRest();
+      } else {
+        restHost = body;
+        buildLiveBlock();
+        buildQuizBlock();
+      }
       body.appendChild(note);
+    }
+
+    // 직접 만들기를 통과했는지(또는 이번에 먼저 보기로 했는지)에 따라 완성 회로를 열고 접는다
+    function settleRest() {
+      if (!eq.build || !window.BTSeqBuild) return;
+      var want = peeked || builtUnlocked();
+      if (want && restState !== 'open') {
+        destroyRest();
+        restHost.textContent = '';
+        restState = 'open';
+        buildLiveBlock();
+        buildQuizBlock();
+      } else if (!want && restState !== 'fold') {
+        showFold();
+      }
+    }
+    function showFold() {
+      destroyRest();
+      restHost.textContent = '';
+      restState = 'fold';
+      var fold = h('div', 'sq-fold', restHost);
+      h('p', null, fold, '완성 회로와 고장 찾기는 직접 만들기를 통과하면 열립니다.');
+      var pk = h('button', 'b-btn', fold, '완성 회로 먼저 보기');
+      pk.type = 'button';
+      pk.addEventListener('click', function () {
+        peeked = true;
+        settleRest();
+        // 누른 단추가 없어지므로 초점을 열린 곳의 첫 제목으로 옮긴다
+        var t = restHost.querySelector('h3');
+        if (t) { t.setAttribute('tabindex', '-1'); try { t.focus(); } catch (e) {} }
+      });
     }
 
     // 켜 보기
     function buildLiveBlock() {
-      var sub = h('div', 'sq-sub', body);
+      var sub = h('div', 'sq-sub', restHost);
       h('h3', null, sub, '켜 보기');
       var bw = h('div', 'sq-boardwrap', sub);
       var svg = el('svg', { 'class': 'sq-svg' }, bw);
@@ -905,7 +1039,7 @@
 
     // 고장 찾기
     function buildQuizBlock() {
-      var sub = h('div', 'sq-sub', body);
+      var sub = h('div', 'sq-sub', restHost);
       h('h3', null, sub, '고장 찾기');
       var area = h('div', null, sub);
       var order, idx, correct;
@@ -986,6 +1120,7 @@
 
     window.addEventListener('pagehide', destroyAll);
     if (!equips.length) { h('p', 'sq-err', root, ERR_TEXT); return; }
+    passedListeners.push(function () { if (eq) settleRest(); });
     build(0);
   }
 
@@ -998,7 +1133,7 @@
   }
   function boot() {
     if (!window.BTSeq || !window.BTSeqData) {
-      ['sq-parts-root', 'sq-basic-root', 'sq-equip-root'].forEach(showError);
+      ['sq-parts-root', 'sq-basic-root', 'sq-equip-root', 'sq-builder-root'].forEach(showError);
       return;
     }
     var pr = document.getElementById('sq-parts-root');
@@ -1007,6 +1142,8 @@
     try { if (pr) initParts(pr); } catch (e) { showError('sq-parts-root'); }
     try { if (br) initBasic(br); } catch (e2) { showError('sq-basic-root'); }
     try { if (er) initEquip(er); } catch (e3) { showError('sq-equip-root'); }
+    var bl = document.getElementById('sq-builder-root');
+    try { if (bl) window.BTSeqBuild.initBuilder(bl); } catch (e4) { showError('sq-builder-root'); }
     refreshPassed();
     window.addEventListener('load', refreshPassed);
     setTimeout(refreshPassed, 1500);

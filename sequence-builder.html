@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>회로 빌더 | 부성티케이 신입사원 교육</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡</text></svg>">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
+<link rel="stylesheet" href="brand.css">
+<link rel="stylesheet" href="sequence.css">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  .b-mast .warn { margin-top: 20px; display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .b-mast .warn div { border-left: 3px solid #fb923c; padding: 4px 0 4px 14px; font-size: .92rem; color: #e7e5e4; }
+  .b-mast .warn b { color: #fff; }
+  .builder { padding: clamp(28px, 4vw, 48px) 0 120px; }
+  h3 { font-size: 1.05rem; font-weight: 700; margin: 22px 0 8px; }
+  p { max-width: 68ch; margin: 8px 0; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+
+<header class="b-mast"><div class="b-in">
+  <a class="b-back" href="sequence.html">← 시퀀스 회로 실습</a>
+  <div class="b-eyebrow">기술 교육 · 전기</div>
+  <h1>회로 빌더</h1>
+  <p>부품을 꺼내 판에 놓고, 전원을 넣어 돌려 봅니다. 정해진 답도 채점도 없습니다.</p>
+  <div class="warn">
+    <div><b>화면 실습입니다.</b> 실물 제어반 결선은 선임과 함께합니다.</div>
+    <div><b>여기서 만든 회로는 검수된 회로가 아닙니다.</b> 실제 설비 결선의 근거로 쓰지 않습니다.</div>
+  </div>
+</div></header>
+
+<main class="builder"><div class="wrap">
+  <div class="sq-root" id="sq-builder-root"></div>
+</div></main>
+
+<script src="sequence-engine.js" defer></script>
+<script src="sequence-data.js" defer></script>
+<script src="sequence-build.js" defer></script>
+<script src="sequence-ui.js" defer></script>
+</body>
+</html>

@@ -9,10 +9,10 @@
   var Eng = (typeof module !== 'undefined' && module.exports) ? require('./sequence-engine.js') : window.BTSeq;
 
   var MAX_SETTLE = 50;
-  var CONTACT_KINDS = { 'switch': 1, push: 1, sensor: 1, trip: 1, relay: 1, timer: 1, fuse: 1 };
+  var CONTACT_KINDS = { 'switch': 1, push: 1, sensor: 1, trip: 1, relay: 1, timer: 1, fuse: 1, out: 1 };
   var LOAD2_KINDS = { lamp: 1, heater: 1, motor: 1, relay: 1, timer: 1, valve: 1, buzzer: 1, unit: 1, ctrl: 1 };
   var LOAD3_KINDS = { motor3: 1, heater3: 1 };
-  var NO_CONTACT_KINDS = { lamp: 1, heater: 1, motor: 1, valve: 1, buzzer: 1, unit: 1, ctrl: 1, out: 1, motor3: 1, heater3: 1 };
+  var NO_CONTACT_KINDS = { lamp: 1, heater: 1, motor: 1, valve: 1, buzzer: 1, unit: 1, ctrl: 1, motor3: 1, heater3: 1 };
   var DOT_RE = /^(-?\d+),(-?\d+)$/;
   var WIRE_RE =/^(-?\d+),(-?\d+),(-?\d+),(-?\d+)$/;
 
@@ -127,7 +127,22 @@
     wires = wires.map(function (wr) {
       return [wr[2] && cross[wr[0]] ? nn + wr[0] : wr[0], wr[2] && cross[wr[1]] ? nn + wr[1] : wr[1], wr[3]];
     });
-    return { w: w, h: h, n: w * h, wires: wires, cross: cross, terms: terms, parts: parts };
+    // 선은 걸음마다 바뀌지 않으므로 선으로 이어진 점을 미리 한 묶음으로 접어 둔다(걸음마다 부품 극만 잇는다)
+    var base = new Int32Array(nn * 2);
+    for (var bi = 0; bi < nn * 2; bi++) base[bi] = bi;
+    function bfind(a) {
+      while (base[a] !== a) { base[a] = base[base[a]]; a = base[a]; }
+      return a;
+    }
+    wires.forEach(function (wr) {
+      var ra = bfind(wr[0]), rb = bfind(wr[1]);
+      if (ra !== rb) base[ra] = rb;
+    });
+    for (bi = 0; bi < nn * 2; bi++) base[bi] = bfind(bi);
+    return {
+      w: w, h: h, n: w * h, wires: wires, cross: cross, terms: terms, parts: parts,
+      base: base, parent: new Int32Array(nn * 2), ids: devices ? Object.keys(devices) : []
+    };
   }
 
   // 고장: 그 조각에 걸린 open/closed. piece 가 없으면 그 부품의 모든 조각, 있으면 그 조각만.
@@ -308,9 +323,9 @@
   }
 
   function solve(comp, devices, state, faults, wantFlow) {
-    var parent = new Int32Array(comp.n * 2);
+    var parent = comp.parent;
     var i;
-    for (i = 0; i < comp.n * 2; i++) parent[i] = i;
+    parent.set(comp.base);   // 선으로 이어진 묶음은 미리 접어 둔 것에서 시작
     function find(a) {
       while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; }
       return a;
@@ -320,8 +335,7 @@
       if (ra !== rb) parent[ra] = rb;
     }
 
-    // 1. 선 · 닫힌 접점 극으로 점을 묶는다
-    comp.wires.forEach(function (wr) { union(wr[0], wr[1]); });
+    // 1. 닫힌 접점 극으로 점을 묶는다(선은 compile 때 끝냈다)
     var closed = [];
     comp.parts.forEach(function (cp) {
       if (!cp.ok || cp.pc.t === 'l' || cp.pc.t === 'l3') { closed.push([]); return; }
@@ -351,7 +365,7 @@
       return t && t.length === 1 ? t[0] : null;
     };
 
-    var on = {}, powered = {}, over = {}, phaseLoss = {}, rotate = {}, series = {}, volts = {};
+    var on = {}, powered = {}, over = {}, phaseLoss = {}, rotate = {}, series = {}, volts = {}, phases = {};
     comp.parts.forEach(function (cp) {
       if (cp.ok && (cp.pc.t === 'l' || cp.pc.t === 'l3')) on[cp.dev] = false;
     });
@@ -376,6 +390,7 @@
           var ts = cp.pts.map(termOf);
           var seen = [];
           ts.forEach(function (t) { if ((t === 'R' || t === 'S' || t === 'T') && seen.indexOf(t) === -1) seen.push(t); });
+          phases[id] = Math.max(phases[id] || 0, seen.length);
           if (seen.length === 3) {
             powered[id] = true;
             on[id] = !isDead(faults, id);
@@ -387,13 +402,13 @@
           }
         }
       });
-      markSeries(comp, find, termsAt, series);
+      if (wantFlow) markSeries(comp, find, termsAt, series);
     }
 
     // 접점을 움직이는 동작 상태 · 타이머 (사다리 엔진과 같은 뜻)
     var active = {};
     var timers = {};
-    Object.keys(devices).forEach(function (id) {
+    comp.ids.forEach(function (id) {
       var d = devices[id];
       if (has(NO_CONTACT_KINDS, d.kind)) return;
       active[id] = Eng.isActive(d, id, state);
@@ -403,30 +418,33 @@
       }
     });
 
+    // 점 이름 · 전기 흐름은 화면에 내보내는 결과에만 붙인다(채점처럼 수만 번 도는 곳에서는 구하지 않는다)
     var points = {};
-    for (i = 0; i < comp.n; i++) {
-      var tn = termsAt[find(i)];
-      var tv = tn ? tn.join('+') : null;
-      if (comp.cross[i]) {
-        // 건너가는 점: 가로 쪽 | 세로 쪽이 다르면 'R|S'(없는 쪽은 빈 글자), 같으면 하나만
-        var tw = termsAt[find(comp.n + i)];
-        var tvv = tw ? tw.join('+') : null;
-        if (tv !== tvv) tv = (tv || '') + '|' + (tvv || '');
+    var flow = null;
+    if (wantFlow) {
+      for (i = 0; i < comp.n; i++) {
+        var tn = termsAt[find(i)];
+        var tv = tn ? tn.join('+') : null;
+        if (comp.cross[i]) {
+          // 건너가는 점: 가로 쪽 | 세로 쪽이 다르면 'R|S'(없는 쪽은 빈 글자), 같으면 하나만
+          var tw = termsAt[find(comp.n + i)];
+          var tvv = tw ? tw.join('+') : null;
+          if (tv !== tvv) tv = (tv || '') + '|' + (tvv || '');
+        }
+        points[(i % comp.w) + ',' + Math.floor(i / comp.w)] = tv;
       }
-      points[(i % comp.w) + ',' + Math.floor(i / comp.w)] = tv;
+      flow = { segs: {}, parts: comp.parts.map(function (cp, pi) {
+        if (!cp.ok) return [];
+        if (cp.pc.t === 'l') return [0];
+        if (cp.pc.t === 'l3') return [0, 0, 0];
+        return closed[pi].map(function () { return 0; });
+      }) };
+      if (!short) computeFlow(comp, on, closed, termOf, flow);
     }
-
-    var flow = { segs: {}, parts: comp.parts.map(function (cp, pi) {
-      if (!cp.ok) return [];
-      if (cp.pc.t === 'l') return [0];
-      if (cp.pc.t === 'l3') return [0, 0, 0];
-      return closed[pi].map(function () { return 0; });
-    }) };
-    if (!short && wantFlow) computeFlow(comp, on, closed, termOf, flow);
 
     return {
       state: state, flow: flow, on: on, powered: powered, active: active,
-      short: short, rawShort: rawShort, over: over, phaseLoss: phaseLoss, rotate: rotate, series: series,
+      short: short, rawShort: rawShort, over: over, phaseLoss: phaseLoss, rotate: rotate, series: series, phases: phases,
       points: points, closed: closed, timers: timers, unstable: false, volts: volts
     };
   }
@@ -438,9 +456,9 @@
       r = solve(comp, devices, state, faults);
       var changed = false;
       if (r.rawShort && !state.shorted) { state.shorted = copyArr(r.rawShort); changed = true; }
-      Object.keys(devices).forEach(function (id) {
+      comp.ids.forEach(function (id) {
         var d = devices[id];
-        if (d.kind === 'relay') {
+        if (d.kind === 'relay' || d.kind === 'ctrl') {
           var v = r.on[id] === true;
           if ((state.coil[id] === true) !== v) { state.coil[id] = v; changed = true; }
         } else if (d.kind === 'timer' && r.on[id] !== true) {
@@ -593,6 +611,282 @@
     return { pass: true, failedIndex: -1, message: '', unstable: false };
   }
 
+  // ---------- 표 채점 (사다리 엔진 tableRunner 와 같은 꼴, 그림용) ----------
+  // 입력의 「동작」 값 · 뒤집는 동작 · 값 지정(엔진의 같은 이름 함수와 같은 뜻)
+  function inputValue(d, id, state) {
+    if (d.kind === 'sensor') return state.env[d.cond] === true;
+    if (d.kind === 'trip') return state.tripped[id] === true;
+    return state.inputs[id] === true;
+  }
+  function flipAction(d, id, state) {
+    if (d.kind === 'sensor') return ['env', d.cond, !(state.env[d.cond] === true)];
+    if (d.kind === 'trip') return [state.tripped[id] === true ? 'reset' : 'trip', id];
+    return ['toggle', id];
+  }
+  function setInput(d, id, val, state) {
+    if (d.kind === 'sensor') state.env[d.cond] = val === true;
+    else if (d.kind === 'trip') state.tripped[id] = val === true;
+    else state.inputs[id] = val === true;
+  }
+
+  // 그림에서 고리에 든 계전기 · 컨트롤러 코일 (사다리 엔진 loopCoils 와 같은 뜻).
+  // 코일에 전기가 가는지는 닫힌 극으로 이어진 점 묶음만으로 정해진다(부하는 길이 아니다).
+  // 그래서 「모든 단자를 묶은 원천 → 코일 한 끝」의 단순한 길 위에 올 수 있는 극만 그 코일을 좌우한다.
+  // 단순한 길 위의 변 = 블록-절단점 나무에서 두 점 사이 블록들의 변(이중 연결 성분).
+  function loopCoils(comp, devices) {
+    var vid = {}, nv = 1;
+    function V(p) { var b = comp.base[p]; if (!has(vid, b)) vid[b] = nv++; return vid[b]; }
+    var E = [];
+    comp.terms.forEach(function (tm) { E.push([0, V(tm.idx), null]); });
+    var coils = [];
+    comp.parts.forEach(function (cp) {
+      if (!cp.ok) return;
+      var t = cp.pc.t, d = cp.d, dep = null;
+      if (t === 'c' || t === 'm') {
+        if (d.kind === 'relay' || d.kind === 'ctrl' || d.kind === 'timer') dep = cp.dev;
+        else if (d.kind === 'out' && d.ctrl) dep = d.ctrl;
+        cp.cells.forEach(function (c) { E.push([V(c[0]), V(c[1]), dep]); });
+      } else if (t === 'l' && (d.kind === 'relay' || d.kind === 'ctrl')) {
+        coils.push([cp.dev, V(cp.cells[0][0]), V(cp.cells[0][1])]);
+      }
+    });
+    if (!coils.length) return [];
+    var adj = [];
+    for (var k = 0; k < nv; k++) adj.push([]);
+    E.forEach(function (e, ei) {
+      if (e[0] === e[1]) return;
+      adj[e[0]].push([e[1], ei]);
+      adj[e[1]].push([e[0], ei]);
+    });
+    // 이중 연결 성분(타잔) — 원천(0)에서 닿는 곳만
+    var disc = new Int32Array(nv), low = new Int32Array(nv), time = 0, est = [], blocks = [];
+    function dfs(u, pe) {
+      disc[u] = low[u] = ++time;
+      adj[u].forEach(function (a) {
+        var w = a[0], ei = a[1];
+        if (ei === pe) return;
+        if (!disc[w]) {
+          est.push(ei);
+          dfs(w, ei);
+          low[u] = Math.min(low[u], low[w]);
+          if (low[w] >= disc[u]) {
+            var bl = [], x;
+            do { x = est.pop(); bl.push(x); } while (x !== ei);
+            blocks.push(bl);
+          }
+        } else if (disc[w] < disc[u]) {
+          est.push(ei);
+          low[u] = Math.min(low[u], disc[w]);
+        }
+      });
+    }
+    dfs(0, -1);
+    // 블록-절단점 나무: 점 v(0..nv-1) 와 블록 nv+b 를 잇고, 원천에서 넓게 훑어 부모를 적는다
+    var tree = [];
+    for (k = 0; k < nv + blocks.length; k++) tree.push([]);
+    blocks.forEach(function (bl, b) {
+      var seen = {};
+      bl.forEach(function (ei) {
+        [E[ei][0], E[ei][1]].forEach(function (v) {
+          if (seen[v]) return;
+          seen[v] = 1;
+          tree[v].push(nv + b);
+          tree[nv + b].push(v);
+        });
+      });
+    });
+    var parent = new Int32Array(nv + blocks.length).fill(-2);
+    parent[0] = -1;
+    var queue = [0];
+    for (var qi = 0; qi < queue.length; qi++) {
+      tree[queue[qi]].forEach(function (nx) {
+        if (parent[nx] !== -2) return;
+        parent[nx] = queue[qi];
+        queue.push(nx);
+      });
+    }
+    var edges = {};
+    coils.forEach(function (cl) {
+      [cl[1], cl[2]].forEach(function (t) {
+        if (parent[t] === -2) return;
+        for (var n = t; n > 0; n = parent[n]) {
+          if (n < nv) continue;
+          blocks[n - nv].forEach(function (ei) {
+            var dep = E[ei][2];
+            if (dep) (edges[dep] = edges[dep] || []).push(cl[0]);
+          });
+        }
+      });
+    });
+    return Eng.coilsOnly(Eng.cycleNodes(edges), devices);
+  }
+
+  // task = { devices, env, envLabels?, inputs, loads, expect(v), explain(id, want, v, mode), mode?, after? }
+  // 입력 n 개의 2^n 가지를 그레이 코드로 지나며, 상태마다 단락 · 과전압 · 결상 · 역회전을 기대값보다 먼저 본다.
+  // 표를 다 지나면 task.after 를 차례로 본다: { set, faults, expect, message } — 처음 상태에서 set 의 입력을 바꾸고 고장을 건 채 부하를 견준다.
+  function tableRunner(task, drawing) {
+    var devices = task.devices;
+    var inputs = task.inputs;
+    var comp = compile(drawing, devices);
+    var state = initState(devices, task.env);
+    var totalStates = Math.pow(2, inputs.length);
+    var i = 0;
+    var result = null;
+    var cands = loopCoils(comp, devices);
+
+    function visit() {
+      var r, act = null;
+      if (i === 0) {
+        r = settleC(comp, devices, state, null);
+      } else {
+        var prev = (i - 1) ^ ((i - 1) >> 1);
+        var g = i ^ (i >> 1);
+        var bit = 0;
+        while (((prev ^ g) >> bit) !== 1) bit++;
+        var id = inputs[bit];
+        act = flipAction(devices[id], id, state);
+        r = applyC(comp, devices, state, act, null);
+      }
+      var v = {};
+      inputs.forEach(function (id) { v[id] = inputValue(devices[id], id, state); });
+      if (r.unstable) return { pass: false, message: Eng.UNSTABLE_MSG, unstable: true, at: i, v: v };
+      var pm = problemText(r, task, act, i);
+      if (pm) return { pass: false, message: pm, unstable: false, at: i, v: v };
+      var want = task.expect(v);
+      var bad = compare(r, want, v, '');
+      // 자기유지 찾기(사다리 엔진 tableRunner 와 같은 뜻): 고리에 든 코일 가운데 떨어진 것을 하나씩 붙여 본다
+      for (var c = 0; !bad && c < cands.length; c++) {
+        if (state.coil[cands[c]] === true) continue;
+        var hr = settleC(comp, devices, Eng.withCoilOn(state, cands[c]), null);
+        if (hr.unstable) return { pass: false, message: Eng.UNSTABLE_MSG, unstable: true, at: i, v: v };
+        var hm = problemText(hr, task, act, i);
+        if (hm) return { pass: false, message: Eng.LATCH_MSG + ' ' + hm, unstable: false, at: i, v: v };
+        bad = compare(hr, want, v, Eng.LATCH_MSG);
+      }
+      return bad;
+    }
+
+    function compare(r, want, v, prefix) {
+      for (var k = 0; k < task.loads.length; k++) {
+        var lid = task.loads[k];
+        var w = want[lid] === true;
+        if ((r.on[lid] === true) !== w) {
+          var msg = task.explain(lid, w, v, task.mode);
+          return { pass: false, message: prefix ? prefix + ' ' + msg : msg, unstable: false, at: i, v: v };
+        }
+      }
+      return null;
+    }
+
+    function runAfter() {
+      var list = Array.isArray(task.after) ? task.after : [];
+      for (var a = 0; a < list.length; a++) {
+        var it = list[a];
+        var st = initState(devices, task.env);
+        Object.keys(it.set || {}).forEach(function (sid) {
+          if (has(devices, sid)) setInput(devices[sid], sid, it.set[sid], st);
+        });
+        var r = settleC(comp, devices, st, it.faults || null);
+        if (r.unstable) return { pass: false, message: Eng.UNSTABLE_MSG, unstable: true, at: totalStates + a, after: a, v: {} };
+        var ids = Object.keys(it.expect || {});
+        for (var e = 0; e < ids.length; e++) {
+          if ((r.on[ids[e]] === true) !== it.expect[ids[e]]) {
+            return { pass: false, message: it.message || Eng.DEFAULT_FAIL, unstable: false, at: totalStates + a, after: a, v: {} };
+          }
+        }
+        // noPhase: 그 3상 부하에 R · S · T 가운데 어느 상도 닿지 않아야 한다(한 상만 끊겨 꺼진 것은 통과가 아니다)
+        var np = Array.isArray(it.noPhase) ? it.noPhase : [];
+        for (e = 0; e < np.length; e++) {
+          if ((r.phases && r.phases[np[e]]) > 0) {
+            return { pass: false, message: it.message || Eng.DEFAULT_FAIL, unstable: false, at: totalStates + a, after: a, v: {} };
+          }
+        }
+      }
+      return { pass: true };
+    }
+
+    return {
+      step: function (n) {
+        for (var c = 0; c < n && !result; c++) {
+          var bad = visit();
+          if (bad) result = bad;
+          else if (++i >= totalStates) result = runAfter();
+        }
+        return result;
+      }
+    };
+  }
+
+  function runTable(task, drawing) {
+    var runner = tableRunner(task, drawing);
+    var r = null;
+    while (!r) r = runner.step(4096);
+    return r;
+  }
+
+  // ---------- 사다리 판 → 그림 ----------
+  // 단자 R(0,0) · N(0,1), 공통 접점은 맨 위 가로줄, 줄은 아래로 한 줄씩(나란히 접점이 있으면 두 줄),
+  // 부하는 줄 끝에 세로로 나란히, 오른쪽에 N 선. opts.src 가 있으면 그 단자 가운데 R · N 의 줄을 쓴다(없으면 ['R','N']).
+  function fromLayout(layout, opts) {
+    var src = opts && Array.isArray(opts.src) ? opts.src.slice() : ['R', 'N'];
+    var rR = Math.max(0, src.indexOf('R')), rN = Math.max(0, src.indexOf('N'));
+    var feed = layout.feed || [];
+    var xr = feed.length + 1;
+    var parts = [];
+    var wires = [];
+    function line(x1, y1, x2, y2) { wires.push([x1, y1, x2, y2]); }
+    line(0, rR, 1, rR);
+    feed.forEach(function (c, i) { parts.push({ s: c, x: 1 + i, y: rR, d: 'h' }); });
+    var y = Math.max(rR, rN) + 1;
+    var maxXe = xr;
+    var rungs = [];
+    layout.rungs.forEach(function (rg) {
+      var nl = rg.loads.length;
+      var hasP = rg.slots.some(function (s) { return s.c && s.p; });
+      var height = Math.max(nl, hasP ? 2 : 1, 1);
+      var xi = xr;
+      rg.slots.forEach(function (s) {
+        if (s.c) {
+          parts.push({ s: s.c, x: xi, y: y, d: 'h' });
+          if (s.p) {
+            parts.push({ s: s.p, x: xi, y: y + 1, d: 'h' });
+            line(xi, y, xi, y + 1);
+            line(xi + 1, y, xi + 1, y + 1);
+          }
+        } else line(xi, y, xi + 1, y);
+        xi += 1;
+      });
+      rungs.push({ y: y, xe: xi, loads: rg.loads });
+      maxXe = Math.max(maxXe, xi);
+      y += height;
+    });
+    var hb = y;
+    var xn = maxXe + 2;
+    line(xr, rR, xr, hb - 1);
+    line(0, rN, 0, hb);
+    line(0, hb, xn, hb);
+    line(xn, Math.max(rR, rN) + 1, xn, hb);
+    rungs.forEach(function (rg) {
+      var nl = rg.loads.length;
+      if (nl > 1) line(rg.xe, rg.y, rg.xe, rg.y + nl - 1);
+      rg.loads.forEach(function (id, k) {
+        parts.push({ s: 'load:' + id, x: rg.xe, y: rg.y + k, d: 'h' });
+        line(rg.xe + 1, rg.y + k, xn, rg.y + k);
+      });
+    });
+    var ws = {};
+    var order = [];
+    function add(key) { if (!ws[key]) { ws[key] = true; order.push(key); } }
+    wires.forEach(function (a) {
+      var x1 = a[0], y1 = a[1], x2 = a[2], y2 = a[3], q;
+      if (x1 === x2) for (q = Math.min(y1, y2); q < Math.max(y1, y2); q++) add(x1 + ',' + q + ',' + x1 + ',' + (q + 1));
+      else for (q = Math.min(x1, x2); q < Math.max(x1, x2); q++) add(q + ',' + y1 + ',' + (q + 1) + ',' + y1);
+    });
+    // 부품이 앉은 칸의 선은 뺀다
+    parts.forEach(function (p) { ws[p.x + ',' + p.y + ',' + (p.x + 1) + ',' + p.y] = false; });
+    return { v: 1, w: xn + 1, h: hb + 1, src: src, wires: order.filter(function (k) { return ws[k]; }), parts: parts };
+  }
+
   // ---------- 저장값 정리 ----------
   function clean(drawing, opts) {
     opts = opts || {};
@@ -627,7 +921,7 @@
         if (!has(devices, pc.dev)) return;
         dev = devices[pc.dev];
         var kind = dev.kind;
-        if (pc.t === 'c' && (!has(CONTACT_KINDS, kind) || (kind === 'fuse' && pc.k === 'b'))) return;
+        if (pc.t === 'c' && (!has(CONTACT_KINDS, kind) || ((kind === 'fuse' || kind === 'out') && pc.k === 'b'))) return;
         if (pc.t === 'm' && !((kind === 'relay' || kind === 'trip') && dev.main === 3)) return;
         if (pc.t === 'l' && !has(LOAD2_KINDS, kind)) return;
         if (pc.t === 'l3' && !has(LOAD3_KINDS, kind)) return;
@@ -709,6 +1003,10 @@
       return withFlow(comp, devices, state, faults, applyC(comp, devices, state, action, faults));
     },
     runChecks: runChecks,
+    tableRunner: tableRunner,
+    runTable: runTable,
+    loopCoils: function (drawing, devices) { return loopCoils(compile(drawing, devices), devices); },
+    fromLayout: fromLayout,
     clean: clean
   };
 

@@ -5,6 +5,7 @@ const require = createRequire(import.meta.url);
 const S = require('../sequence-engine.js');
 const N = require('../sequence-net.js');
 const D = require('../sequence-data.js');
+const DD = require('../sequence-draw-data.js');
 
 let pass = 0, total = 0;
 function t(name, cond) {
@@ -38,7 +39,7 @@ function settle(dr, dev, env, faults) {
 
 // ---------- 사다리 판 → 그림 ----------
 // 단자 R(0,0) · N(0,1). 공통 접점은 맨 위 가로줄, 줄마다 아래로 한 줄씩(나란히 접점이 있으면 두 줄), 부하는 줄 끝에 세로로 나란히, 오른쪽 N 선.
-function toDrawing(layout) {
+function toDrawingOld(layout) {
   const nf = layout.feed.length;
   const xr = nf + 1;
   const b = B(1, 1, ['R', 'N']);
@@ -93,6 +94,7 @@ function toDrawing(layout) {
   parts.forEach(p => ws.delete(`${p.x},${p.y},${p.x + 1},${p.y}`));
   return { v: 1, w: xn + 1, h: hb + 1, src: ['R', 'N'], wires: [...ws], parts };
 }
+const toDrawing = layout => N.fromLayout(layout);
 function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
 
 // ---------- (가) 기본 계산 ----------
@@ -740,6 +742,242 @@ function crossDrawing(dots, rEnd) {
   console.log('큰 그림(점 ' + dr.w + '×' + dr.h + ' · 조각 ' + dr.parts.length + '개 · 릴레이 12개가 12걸음에 걸쳐 붙음) 한 번 settle 평균 ' + (ms / 20).toFixed(2) + 'ms');
   t('큰 그림: 12개 릴레이가 끝까지 붙고 안정됨', r.unstable === false && r.on.R12 === true && r.short === null);
   t('큰 그림: settle 한 번이 100ms 안', ms / 20 < 100);
+}
+
+
+// ---------- (차) fromLayout: 시험 파일에서 옮겨 왔어도 그림이 한 글자도 다르지 않다 ----------
+{
+  const layouts = [];
+  for (const id of Object.keys(GOOD)) layouts.push([id, S.missionLayout(M[id], GOOD[id])]);
+  for (const m of D.missions) layouts.push([m.id + ' 빈 판', S.missionLayout(m, {})]);
+  layouts.push(['보온배식대', bm.layout]);
+  D.walkin.forEach(w => layouts.push(['워크인 ' + w.id, w.layout]));
+  const bad = layouts.filter(([, lay]) => !same(N.fromLayout(lay), toDrawingOld(lay))).map(([n]) => n);
+  t('fromLayout: 옛 toDrawing 과 같은 그림(' + layouts.length + '개 판)', bad.length === 0);
+  const withSrc = N.fromLayout(bm.layout, { src: ['R', 'N'] });
+  t('fromLayout: opts.src 를 줘도 기본과 같다', same(withSrc, N.fromLayout(bm.layout)));
+}
+
+// ---------- (카) 컨트롤러 부품이 compile · clean 에서 살아남는다 ----------
+const ctlDev = {
+  TIC: { kind: 'ctrl', tag: 'TIC1', label: '컨트롤러' },
+  COMP: { kind: 'out', ctrl: 'TIC', tag: 'COMP', label: '냉각 출력' },
+  SV: { kind: 'valve', tag: 'SV', label: '전자변' },
+  BZ: { kind: 'buzzer', tag: 'B/Z', label: '부저' },
+  U1: { kind: 'unit', tag: 'U1', label: '전원 장치' }
+};
+{
+  const lay = { feed: [], rungs: [{ slots: [], loads: ['TIC'] }, { slots: [{ c: 'COMP:a', p: null }], loads: ['SV'] }, { slots: [], loads: ['BZ'] }, { slots: [], loads: ['U1'] }] };
+  const dr = N.fromLayout(lay);
+  const cl = N.clean(dr, { devices: ctlDev });
+  t('clean: out(a) · ctrl · valve · buzzer · unit 조각이 살아남는다', same(cl.parts.map(p => p.s), dr.parts.map(p => p.s)) && cl.parts.length === 5);
+  const clB = N.clean({ w: 6, h: 4, wires: [], parts: [{ s: 'COMP:b', x: 1, y: 1, d: 'h' }, { s: 'COMP:a', x: 3, y: 1, d: 'h' }] }, { devices: ctlDev });
+  t('clean: out 의 b접점은 버린다', clB.parts.length === 1 && clB.parts[0].s === 'COMP:a');
+  const st = N.initState(ctlDev, {});
+  const r0 = N.settle(dr, ctlDev, st, null);
+  t('compile: 컨트롤러 · 부저 · 전원 장치는 전기가 오면 켜지고, 출력은 닫기 전에는 전자변이 꺼짐', r0.on.TIC === true && r0.on.BZ === true && r0.on.U1 === true && r0.on.SV === false);
+  const r1 = N.apply(dr, ctlDev, st, ['on', 'COMP'], null);
+  t('settle: 컨트롤러가 켜진 뒤 출력을 닫으면 전자변이 켜짐(ctrl 도 코일처럼 state.coil)', r1.on.SV === true && st.coil.TIC === true && r1.active.COMP === true);
+  const r2 = N.apply(dr, ctlDev, st, ['off', 'COMP'], null);
+  t('출력을 열면 전자변이 꺼짐', r2.on.SV === false);
+}
+
+// ---------- (타) tableRunner · runTable ----------
+const WK = D.walkin;
+function stageTask(w, k) {
+  const sts = w.stages.slice(0, k + 1);
+  return {
+    devices: w.devices, env: w.env, envLabels: w.envLabels,
+    inputs: [].concat(...sts.map(x => x.inputs)), loads: [].concat(...sts.map(x => x.loads)),
+    expect: sts[k].expect, explain: sts[k].explain
+  };
+}
+function stageLayout(w, k, drop) {
+  const allowed = [].concat(...w.stages.slice(0, k + 1).map(x => x.loads));
+  const rungs = JSON.parse(JSON.stringify(w.layout.rungs)).filter(rg => rg.loads.every(l => allowed.includes(l)));
+  if (drop != null) rungs[drop[0]].slots.splice(drop[1], 1);
+  return { feed: w.layout.feed.slice(), rungs };
+}
+for (const w of WK) {
+  for (let k = 0; k < 3; k++) {
+    const task = stageTask(w, k);
+    const lay = stageLayout(w, k);
+    const a = S.runTable(task, lay);
+    const b = N.runTable(task, N.fromLayout(lay));
+    t('표 채점: 사다리 ↔ 그림 같은 결과 · 모범 ' + w.id + ' ' + (k + 1) + '단계', a.pass === true && b.pass === true);
+    let diffs = 0, cnt = 0;
+    lay.rungs.forEach((rg, ri) => rg.slots.forEach((sl, si) => {
+      const l2 = stageLayout(w, k, [ri, si]);
+      const l2k = l2.rungs.length === lay.rungs.length ? l2 : null;
+      if (!l2k) return;
+      const x = S.runTable(task, l2), y = N.runTable(task, N.fromLayout(l2));
+      cnt++;
+      if (x.pass !== y.pass || x.at !== y.at || x.message !== y.message) diffs++;
+    }));
+    t('표 채점: 사다리 ↔ 그림 pass · 처음 어긋난 at · 문장이 같다(접점 하나씩 뺀 판 ' + cnt + '개) ' + w.id + ' ' + (k + 1) + '단계', cnt > 0 && diffs === 0);
+  }
+}
+{
+  // step(n): 끊어 돌려도 같은 결과, 끝나기 전에는 null
+  const w = WK[0], task = stageTask(w, 0), dr = N.fromLayout(stageLayout(w, 0));
+  const run = N.tableRunner(task, dr);
+  let r = run.step(10), steps = 1;
+  const early = r;
+  while (!r) { r = run.step(10); steps++; }
+  t('tableRunner: step(10) 은 끝나기 전 null, 끝나면 { pass: true }', early === null && r.pass === true && steps === Math.ceil(128 / 10));
+}
+
+// ---------- (파) 자유 형식 자료: pieces · basic · equip ----------
+const SYMS = ['contact-a', 'contact-b', 'sensor', 'push', 'coil', 'timer', 'lamp', 'heater', 'motor', 'breaker', 'switch', 'fuse', 'valve', 'buzzer', 'ctrl', 'unit'];
+function goodPieces(list) {
+  return list.every(p => typeof p.s === 'string' && SYMS.includes(p.sym) && typeof p.text === 'string' && typeof p.sub === 'string' &&
+    typeof p.part === 'string' && typeof p.partLabel === 'string' && Number.isInteger(p.poles) && p.poles >= 1);
+}
+{
+  const dv = { Q: { kind: 'switch', poles: 3, label: '차단기' }, K: { kind: 'relay', main: 3, label: '마그네트' }, OL: { kind: 'trip', main: 3, label: '열동' }, M: { kind: 'motor3', label: '모터' }, T: { kind: 'timer', label: '타이머' }, X: { kind: 'ctrl', label: '컨트롤러' }, O: { kind: 'out', ctrl: 'X', label: '출력' }, L: { kind: 'lamp', label: '램프' } };
+  const ps = DD.pieces(dv, ['Q:a', 'K:a', 'K:b', 'K:m', 'OL:m', 'OL:b', 'O:a'], ['K', 'M', 'T', 'X', 'L']);
+  const by = Object.fromEntries(ps.map(p => [p.s, p]));
+  t('pieces: 다극 차단기 · 주접점 · 3상 부하 · 코일 · 본체 · 출력 조각 꼴', goodPieces(ps) && by['Q:a'].sym === 'breaker' && by['Q:a'].text === '3극' && by['Q:a'].poles === 3 &&
+    by['K:m'].poles === 3 && by['OL:m'].sub === '늘 통함' && by['load3:M'].poles === 3 && by['load:K'].text === '코일' && by['load:T'].text === '코일' &&
+    by['load:X'].sym === 'ctrl' && by['load:X'].text === '본체' && by['O:a'].sym === 'contact-a' && by['K:a'].text === 'a접점' && by['load:L'].text === '부하');
+}
+for (const m of D.missions) {
+  const bs = DD.basic(m);
+  const have = new Set(bs.pieces.map(p => p.s));
+  const needs = [...m.tray, ...m.rungs.flatMap(r => r.loads.map(id => 'load:' + id))];
+  t('basic(' + m.id + '): 꼴 · 부품 상자에 tray 와 부하가 다 있다', bs.src.join() === 'R,N' && bs.w === 12 && bs.h === 10 && goodPieces(bs.pieces) && needs.every(c => have.has(c)) &&
+    bs.task.checks === m.checks && same(bs.controls, m.controls));
+  const dr = N.fromLayout(S.missionLayout(m, GOOD[m.id]));
+  t('basic(' + m.id + '): 모범 그림이 runChecks 통과', N.runChecks(bs.task, dr).pass === true);
+}
+{
+  const eq = DD.equip(bm);
+  t('equip(bm): 꼴 · 모범 그림이 runChecks 통과', goodPieces(eq.pieces) && eq.src.join() === 'R,N' && eq.task.checks.length === 64 && N.runChecks(eq.task, eq.model).pass === true);
+}
+
+// ---------- (하) 워크인 자유 형식 ----------
+const SPEC = {};
+for (const id of ['cs', 'ds']) SPEC[id] = DD.walkin(id);
+t('walkin: 자료 꼴(단계 4개 · 모범 그림 4장 · 판 40 × 24 · 단자 R S T N)', ['cs', 'ds'].every(id => {
+  const w = SPEC[id];
+  return w.stages.length === 4 && w.models.length === 4 && w.model === w.models[3] && w.w === 40 && w.h === 24 && w.src.join() === 'R,S,T,N' &&
+    w.stages.every(st => goodPieces(st.pieces) && Array.isArray(st.controls) && st.task.mode === 'draw' && st.rules.length > 0 && st.goal && st.learn) &&
+    w.read.length > 5 && w.diff.length > 5 && w.devices.NFB.poles === 2;
+}));
+t('walkin: 없는 도면은 null', DD.walkin('zz') === null);
+t('walkin: 부품 상자 · 조작이 단계마다 늘어난다', ['cs', 'ds'].every(id => {
+  const sts = SPEC[id].stages;
+  return sts.every((st, k) => k === 0 || (st.pieces.length > sts[k - 1].pieces.length && st.controls.length >= sts[k - 1].controls.length));
+}));
+t('walkin: ④ 주회로 부품 · 부하', SPEC.cs.devices.MB.poles === 3 && SPEC.ds.devices.MB.poles === 4 && SPEC.cs.devices.WL !== undefined && SPEC.ds.devices.WL.color === 'white' &&
+  SPEC.cs.stages[3].task.loads.includes('WL') && SPEC.ds.stages[3].task.loads.filter(l => l === 'WL').length === 1 && SPEC.cs.devices.C.dir === 'fwd' && SPEC.cs.devices.DH.dir === undefined &&
+  SPEC.cs.stages[3].task.after.length === 4 && SPEC.cs.stages[3].pieces.some(p => p.s === 'C52:m' && p.poles === 3) && SPEC.cs.stages[3].pieces.some(p => p.s === 'load3:C'));
+for (const id of ['cs', 'ds']) {
+  const w = SPEC[id];
+  for (let k = 0; k < 4; k++) {
+    const r = N.runTable(w.stages[k].task, w.models[k]);
+    t('워크인 ' + id + ': 모범 그림 ' + (k + 1) + ' 이 단계 ' + (k + 1) + ' 통과' + (r.pass ? '' : ' — ' + r.message), r.pass === true);
+  }
+  for (let k = 0; k < 3; k++) {
+    const r = N.runTable(w.stages[k + 1].task, w.models[k]);
+    t('워크인 ' + id + ': 모범 그림 ' + (k + 1) + ' 은 단계 ' + (k + 2) + ' 에서 떨어진다', r.pass === false && typeof r.message === 'string' && r.message.length > 0);
+  }
+  const clean = N.clean(w.models[3], { devices: w.devices, w: w.w, h: w.h, src: w.src });
+  t('워크인 ' + id + ': 모범 그림 ④ 가 정리(clean)를 거쳐도 그대로', same(clean.parts, w.models[3].parts) && same(clean.wires.slice().sort(), w.models[3].wires.slice().sort()) && same(clean.dots, []));
+  const pieceNames = new Set(w.stages[3].pieces.map(p => p.s));
+  t('워크인 ' + id + ': 모범 그림 ④ 의 조각이 모두 ④ 부품 상자에 있다(NFB 2극 · 메인 차단기 · 주접점 포함)', w.models[3].parts.every(p => pieceNames.has(p.s)));
+}
+
+// 틀린 그림 5개 (정본 16절)
+const WRONG_SHORT_SW = { cs: 'SW1:a', ds: 'LOCK:a' };
+for (const id of ['cs', 'ds']) {
+  const w = SPEC[id];
+  const task = w.stages[3].task;
+  const cName = '압축기 모터(C)';
+  let r = N.runTable(task, DD._model(id, { nFrom: 'S' }));
+  t('틀린 그림 ' + id + ': 제어 전원을 R–S 에 걸면 과전압 문장', r.pass === false && r.message.includes('380V 가 걸립니다. 이 부품은 220V 입니다. 한쪽 끝을 N 에 이으세요.'));
+  r = N.runTable(task, DD._model(id, { perm: [1, 0, 2] }));
+  t('틀린 그림 ' + id + ': 압축기 모터 두 상을 바꾸면 역회전 문장', r.pass === false && r.message === cName + '이 거꾸로 돕니다. 두 상이 바뀌어 있습니다.');
+  r = N.runTable(task, DD._model(id, { no51: 'C' }));
+  t('틀린 그림 ' + id + ': 51C 주회로 소자를 빼면 정해진 문장', r.pass === false && r.message === cName + ' 앞에 51C 의 주회로 소자가 세 상 모두 들어 있는지 보세요.');
+  r = N.runTable(task, DD._model(id, { noPhase: 2 }));
+  t('틀린 그림 ' + id + ': 모터에 두 상만 이으면 결상 문장', r.pass === false && r.message === cName + '에 두 상만 닿습니다(결상). U · V · W 에 R · S · T 가 하나씩 오게 하세요.');
+  r = N.runTable(task, DD._model(id, { shortWith: WRONG_SHORT_SW[id] }));
+  t('틀린 그림 ' + id + ': 제어 회로 R 과 N 을 접점 하나로 이으면 단락 문장', r.pass === false && r.message.startsWith('차단기가 떨어집니다. ') && r.message.includes('R 과 N 이 부하 없이 바로 이어졌습니다(단락).'));
+  // 2P 차단기의 한 극만 R 에 걸고 N 은 차단기를 거치지 않게
+  const dev1 = JSON.parse(JSON.stringify(w.devices));
+  delete dev1.NFB.poles;
+  const m1 = JSON.parse(JSON.stringify(w.models[3]));
+  const nfb = m1.parts.find(p => p.s === 'NFB:a');
+  m1.wires.push(nfb.x + ',' + (nfb.y + 1) + ',' + (nfb.x + 1) + ',' + (nfb.y + 1));
+  const rr = N.runTable(Object.assign({}, task, { devices: dev1 }), m1);
+  t('2P 차단기 한 극만 R 에 걸고 N 은 거치지 않아도 동작이 같아 통과 ' + id, rr.pass === true);
+}
+{
+  // 정본 976줄 문장 · 세 모터 모두(CF · UF 도 주회로 소자를 빼면 같은 꼴 문장)
+  const w = SPEC.cs;
+  const rCF = N.runTable(w.stages[3].task, DD._model('cs', { no51: 'CF' }));
+  const rUF = N.runTable(w.stages[3].task, DD._model('cs', { no51: 'UF' }));
+  t('틀린 그림 cs: 51CF · 51UF 주회로 소자를 빼도 각자 문장', rCF.message === '응축기 팬 모터(CF) 앞에 51CF 의 주회로 소자가 세 상 모두 들어 있는지 보세요.' && rUF.message === '쿨러 팬 모터(UF) 앞에 51UF 의 주회로 소자가 세 상 모두 들어 있는지 보세요.');
+}
+{
+  // after: 표 채점(상태마다 문장)이 먼저, 그다음에 after
+  const w = SPEC.ds;
+  const r = N.runTable(w.stages[3].task, DD._model('ds', { no51: 'C' }));
+  t('after 결과: pass false · at 은 표 상태 수 이후 · after 번호', r.pass === false && r.at === Math.pow(2, w.stages[3].task.inputs.length) && r.after === 0);
+}
+
+// 12-03 독립 검수 1 · 2 · 3번: 자기유지 · 열동 소자 한 상만 · 메인 차단기 건너뛰기
+{
+  const w = SPEC.cs, st2 = w.stages[1];
+  const cs = D.walkin.find(x => x.id === 'cs');
+  const loads = []; for (let i = 0; i <= 1; i++) cs.stages[i].loads.forEach(l => { if (!loads.includes(l)) loads.push(l); });
+  const lay = { feed: ['NFB:a'], rungs: cs.layout.rungs.filter(r => r.loads.every(l => loads.includes(l))).map(r => ({ slots: r.slots.map(s => ({ c: s.c, p: s.p })), loads: r.loads.slice() })) };
+  const opts = { devices: w.devices, w: w.w, h: w.h, src: w.src, pieces: st2.pieces.map(p => p.s) };
+  const toDraw = (l) => { const d = N.fromLayout(l, { src: w.src }); d.w = w.w; d.h = w.h; return N.clean(d, opts); };
+  const good = toDraw(lay);
+  t('자기유지(그림): 사다리 모범 판을 옮긴 그림은 고리 없음 · 단계 2 통과', N.loopCoils(good, w.devices).length === 0 && N.runTable(st2.task, good).pass === true);
+  lay.rungs.find(x => x.loads.includes('C52')).slots.find(s => s.c === 'COMP:a').p = 'C52:a';
+  const bad = toDraw(lay);
+  const r = N.runTable(st2.task, bad);
+  t('자기유지(그림): 52C 자기유지를 넣은 그림은 C52 를 고리로 고르고 자기유지 문장으로 떨어짐', JSON.stringify(N.loopCoils(bad, w.devices)) === '["C52"]' && r.pass === false && r.message.startsWith(S.LATCH_MSG + ' '));
+  t('자기유지(그림): 모범 그림 8장에는 코일 고리가 없다', ['cs', 'ds'].every(id => SPEC[id].models.every(m => N.loopCoils(m, SPEC[id].devices).length === 0)));
+}
+for (const id of ['cs', 'ds']) {
+  const w = SPEC[id], st4 = w.stages[3];
+  const opts = { devices: w.devices, w: w.w, h: w.h, src: w.src, pieces: st4.pieces.map(p => p.s) };
+  // 51C 소자를 한 상에만 걸고 나머지 두 상은 소자를 거치지 않게
+  const m = DD._model(id, { no51: 'C' });
+  const cx = m.parts.find(p => p.s === 'load3:C').x;
+  // 소자 세 극을 모터 가지 왼쪽(cx-2 · cx-1 · cx)에 세워 마지막 극만 R 상(cx) 자리에 오게 한다
+  const y1 = m.parts.find(p => p.s === 'C52:m').y + 2;
+  const seg = cx + ',' + y1 + ',' + cx + ',' + (y1 + 1);
+  const one = JSON.parse(JSON.stringify(m));
+  one.wires = one.wires.filter(k => k !== seg);
+  one.parts.push({ s: 'C51:m', x: cx - 2, y: y1, d: 'v' });
+  const oneC = N.clean(one, opts);
+  const rOne = m.wires.includes(seg) && oneC.parts.some(q => q.s === 'C51:m') ? N.runTable(st4.task, oneC) : null;
+  t('틀린 그림 ' + id + ': 51C 소자를 한 상에만 걸면 떨어짐', !!rOne && rOne.pass === false && rOne.message === '압축기 모터(C) 앞에 51C 의 주회로 소자가 세 상 모두 들어 있는지 보세요.');
+  // 메인 차단기 자리를 맨 선으로
+  const mb = JSON.parse(JSON.stringify(w.model));
+  const p = mb.parts.find(q => q.s === 'MB:a');
+  mb.parts = mb.parts.filter(q => q !== p);
+  for (let k = 0; k < w.devices.MB.poles; k++) mb.wires.push(p.x + ',' + (p.y + k) + ',' + (p.x + 1) + ',' + (p.y + k));
+  const rMb = N.runTable(st4.task, N.clean(mb, opts));
+  t('틀린 그림 ' + id + ': 메인 차단기를 빼고 선으로 이으면 떨어짐', rMb.pass === false && rMb.after === 3 && rMb.message.includes('거쳐 가는지 보세요.'));
+}
+
+// 채점 시간
+{
+  const times = {};
+  for (const id of ['cs', 'ds']) {
+    const w = SPEC[id];
+    const t0 = process.hrtime.bigint();
+    const r = N.runTable(w.stages[3].task, w.models[3]);
+    times[id] = Number(process.hrtime.bigint() - t0) / 1e6;
+    t('채점 시간: ' + id + ' ④ 모범 그림 runTable(' + Math.pow(2, w.stages[3].task.inputs.length) + '가지)이 3초 안 — ' + times[id].toFixed(0) + 'ms', r.pass === true && times[id] < 3000);
+  }
+  console.log('runTable 시간: 청솔 ④ ' + times.cs.toFixed(0) + 'ms · 동신 ④ ' + times.ds.toFixed(0) + 'ms');
 }
 
 console.log('사다리 ↔ 그림 같은 결과 확인한 모범 답: ' + goodPass.join(' '));

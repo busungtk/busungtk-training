@@ -160,3 +160,71 @@
 @media (min-width: 900px) { .sq-bld { grid-template-columns: 260px minmax(0, 1fr); } }
 .sq-bld-pick h3, .sq-bld-work h3 { margin-top: 0; }
 .sq-bld-work { min-width: 0; }
+
+/* ── 그리기 판 · 그리기 빌더 (sq-draw, 2026-12-03) ── */
+.sq-draw-mode { display: inline-flex; gap: 0; margin: 0 0 8px; }
+.sq-draw-mode button { font: inherit; font-size: .92rem; padding: 7px 16px; border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer; transition: border-color .15s, background-color .15s; }
+.sq-draw-mode button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
+.sq-draw-mode button:last-child { border-radius: 0 var(--radius) var(--radius) 0; margin-left: -1px; }
+.sq-draw-mode button:hover { border-color: var(--accent); }
+.sq-draw-mode button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-tint); font-weight: 700; position: relative; }
+.sq-draw-modenote { font-size: .88rem; color: var(--ink-2); margin: 0 0 18px; }
+.sq-draw-setup { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0 0 18px; align-items: center; }
+.sq-draw-setup label { font-size: .9rem; display: inline-flex; gap: 6px; align-items: center; }
+.sq-draw-setup select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; color: var(--ink); }
+
+.sq-draw-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
+.sq-draw-tool { font: inherit; font-size: .9rem; padding: 7px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; color: var(--ink); cursor: pointer; transition: border-color .15s, background-color .15s; }
+.sq-draw-tool:hover:not(:disabled) { border-color: var(--accent); }
+.sq-draw-tool[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-tint); font-weight: 700; }
+.sq-draw-tool:disabled { opacity: .5; cursor: default; }
+.sq-draw-tools .sq-draw-tool:nth-of-type(5) { margin-left: 10px; }
+.sq-draw-tools .sq-draw-tool:nth-of-type(6) { margin-left: 10px; }
+.sq-draw-zl { font-size: .84rem; color: var(--ink-2); min-width: 3.2em; text-align: center; font-variant-numeric: tabular-nums; }
+.sq-draw-pos { font-size: .84rem; color: var(--ink-2); margin: 4px 0; min-height: 1.3em; }
+.sq-draw-short { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; border: 1px solid var(--bad); background: var(--bad-tint); color: #7f1d1d; font-weight: 700; padding: 8px 14px; border-radius: var(--radius-box); margin: 8px 0; }
+
+.sq-draw-wrap { padding: 6px; }
+.sq-draw-svg { touch-action: manipulation; cursor: crosshair; }
+.sq-draw-svg:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.sq-draw-dot { fill: var(--line); }
+.sq-draw-w { stroke: var(--ink-2); stroke-width: 2.5; fill: none; stroke-linecap: round; transition: stroke .15s, stroke-width .15s; }
+.sq-draw-w.ph { stroke: var(--accent); stroke-width: 4; }
+.sq-draw-w.nu { stroke: var(--ink); stroke-width: 3; }
+.sq-draw-w.no { stroke: var(--muted); stroke-width: 2; opacity: .45; }
+.sq-draw-sym { stroke: var(--ink); stroke-width: 2.5; fill: none; transition: stroke .15s; }
+.sq-draw-sym.live { stroke: var(--accent); }
+.sq-draw-link { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 3 3; fill: none; }
+.sq-draw-junc { fill: var(--ink); }
+.sq-draw-term { fill: var(--ink); stroke: #fff; stroke-width: 2; }
+.sq-draw-term.ph { fill: var(--accent); }
+.sq-draw-term.nu { fill: var(--ink-2); }
+.sq-svg .sq-draw-termtxt { font-size: 13px; font-weight: 800; fill: var(--ink); }
+.sq-svg .sq-draw-tag { font-size: 11px; fill: var(--ink); paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
+.sq-svg .sq-draw-mark { font-size: 11px; font-weight: 700; fill: var(--accent-text); paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
+.sq-svg .sq-draw-glyph { font-size: 12px; font-weight: 700; fill: var(--ink); }
+.sq-svg .sq-draw-uvw { font-size: 10px; font-weight: 700; fill: var(--ink-2); }
+.sq-draw-pill { fill: #fff; stroke: var(--muted); stroke-width: 1.5; }
+.sq-draw-pill.ph { stroke: var(--accent); }
+.sq-draw-pill.nu { stroke: var(--ink); }
+.sq-svg .sq-draw-pilltxt { font-size: 11px; font-weight: 700; fill: var(--ink-2); }
+.sq-svg .sq-draw-pilltxt.ph { fill: var(--accent-text); }
+.sq-svg .sq-draw-pilltxt.nu { fill: var(--ink); }
+.sq-draw-probe { fill: #fff; stroke: var(--cold); stroke-width: 2; }
+.sq-draw-overlay { pointer-events: none; }
+.sq-draw-hover { fill: none; stroke: var(--ink-2); stroke-width: 1.5; }
+.sq-draw-hoverline { stroke: var(--accent); stroke-width: 6; opacity: .35; stroke-linecap: round; }
+.sq-draw-start { fill: none; stroke: var(--accent); stroke-width: 3; }
+.sq-draw-cursor { fill: none; stroke: var(--accent); stroke-width: 3; }
+.sq-draw-legend { font-size: .84rem; color: var(--ink-2); margin: 4px 0; }
+/* 전기 흐름(그리기 판 · 칸 판 같이 씀): 진한 밑줄 + 흰 윗줄 점선이 흐르는 쪽으로 움직인다. 주황 선 · 검은 선 · 빈 바탕 어디서나 보이게 */
+.sq-flow-under, .sq-draw-flow { fill: none; stroke-dasharray: .1 15.9; stroke-linecap: round; animation: sq-draw-flowmove .9s linear infinite; pointer-events: none; }
+.sq-flow-under { stroke: var(--ink); stroke-width: 7; }
+.sq-draw-flow { stroke: #fff; stroke-width: 4; }
+.sq-draw-flowarrow { fill: #fff; stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; display: none; pointer-events: none; }
+.sq-flowg { pointer-events: none; }
+.sq-btns .b-btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-tint); font-weight: 700; }
+.sq-flow-legend { flex-basis: 100%; font-size: .84rem; color: var(--ink-2); margin: 0; }
+@keyframes sq-draw-flowmove { from { stroke-dashoffset: 16; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .sq-flow-under, .sq-draw-flow { display: none; } .sq-draw-flowarrow { display: block; } }
+@media (prefers-reduced-motion: reduce) { .sq-draw-w, .sq-draw-sym, .sq-draw-mode button, .sq-draw-tool { transition: none; } }

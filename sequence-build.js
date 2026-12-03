@@ -649,6 +649,8 @@ var BTSeqBuild = (function () {
       if (mode === 'edit') drawEdit(null);
     };
     self.destroy = stopPanel;
+    // 화면에서 숨길 때(형식 바꾸기): 켜 보던 판은 고치기로 돌려 타이머를 멈춘다
+    self.pause = function () { if (mode === 'live') backToEdit(); };
     drawEdit(null);
     return self;
   }
@@ -951,7 +953,9 @@ var BTSeqBuild = (function () {
 
     renderMine(false);
     renderSaves();
-    window.addEventListener('pagehide', function () { fb.destroy(); });
+    // 페이지를 떠날 때 고치기로 돌려 둔다(뒤로 가기로 돌아오면 「켜진 채 멈춤」이 되지 않게)
+    window.addEventListener('pagehide', function () { fb.pause(); fb.destroy(); });
+    root.addEventListener('sq-pane-hide', function () { fb.pause(); });
   }
 
   return { ops: ops, FreeBoard: FreeBoard, equipBuild: equipBuild, initBuilder: initBuilder };

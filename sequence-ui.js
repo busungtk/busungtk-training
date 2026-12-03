@@ -42,6 +42,18 @@
     return { dev: c.slice(0, i), k: c.slice(i + 1) };
   }
   function fmt1(n) { return (Math.round(n * 10) / 10).toFixed(1); }
+  // 전기가 흐르는 길 한 토막: 흐르는 쪽(처음 → 끝)으로 움직이는 점선. 움직임을 줄인 화면에서는 가운데 화살표
+  // (그리기 판 sequence-draw.js 의 drawFlowLine 과 같은 모양 · 같은 CSS)
+  function flowLine(g, x1, y1, x2, y2) {
+    var a = { x1: x1, y1: y1, x2: x2, y2: y2 };
+    a['class'] = 'sq-flow-under'; el('line', a, g);
+    a['class'] = 'sq-draw-flow'; el('line', a, g);
+    var ux = x2 - x1, uy = y2 - y1, len = Math.sqrt(ux * ux + uy * uy) || 1;
+    ux /= len; uy /= len;
+    var cx = (x1 + x2) / 2, cy = (y1 + y2) / 2, nx = -uy, ny = ux;
+    var pts = (cx + ux * 6) + ',' + (cy + uy * 6) + ' ' + (cx - ux * 4 + nx * 5) + ',' + (cy - uy * 4 + ny * 5) + ' ' + (cx - ux * 4 - nx * 5) + ',' + (cy - uy * 4 - ny * 5);
+    el('polygon', { points: pts, 'class': 'sq-draw-flowarrow' }, g);
+  }
   function shuffle(a) {
     var r = a.slice();
     for (var i = r.length - 1; i > 0; i--) {
@@ -364,6 +376,54 @@
       }
     });
 
+    // 전기 흐름: 출력이 나가 켜진 부하가 있는 줄만. 전원(왼쪽) → 칸 → 켜진 부하 → N(오른쪽)
+    if (live && opts.flow !== false) {
+      var fsegs = [];
+      var fl = function (x1, y1, x2, y2) { if (x1 !== x2 || y1 !== y2) fsegs.push([x1, y1, x2, y2]); };
+      var lowRail = -1, lowN = -1;
+      rungs.forEach(function (rung, ri) {
+        var yc = rungTop[ri] + 34;
+        var rs = res.rungs && res.rungs[ri];
+        var n = rung.slots.length;
+        if (!(n ? (rs && rs.out) : res.rail)) return;
+        var onJ = [];
+        rung.loads.forEach(function (id, j) { if (res.on && res.on[id]) onJ.push(j); });
+        if (!onJ.length) return;
+        lowRail = Math.max(lowRail, yc);
+        fl(L, yc, x0, yc);
+        rung.slots.forEach(function (slot, si) {
+          var slotX = x0 + si * W, pY = yc + 86;
+          var rsl = rs && rs.slots && rs.slots[si];
+          var cF = !!(rsl && rsl.in && (!slot.c || (rsl.c && rsl.c.closed)));
+          var pF = !!(rsl && rsl.in && slot.p && rsl.p && rsl.p.closed);
+          if (cF) fl(slotX, yc, slotX + W, yc);
+          else { fl(slotX, yc, slotX + 4, yc); fl(slotX + W - 4, yc, slotX + W, yc); }
+          if (pF) {
+            fl(slotX + 4, yc, slotX + 4, pY);
+            fl(slotX + 4, pY, slotX + W - 4, pY);
+            fl(slotX + W - 4, pY, slotX + W - 4, yc);
+          }
+        });
+        fl(x0 + n * W, yc, busX, yc);
+        var lastJ = onJ[onJ.length - 1];
+        if (lastJ > 0) fl(busX, yc, busX, yc + lastJ * LOADGAP);
+        onJ.forEach(function (j) {
+          var ly = yc + j * LOADGAP;
+          var dk = (devices[rung.loads[j]] || {}).kind;
+          var hw = dk === 'heater' ? 24 : (dk === 'motor' ? 19 : 18);   // 부하 기호 안은 비워 이름이 보이게
+          fl(busX, ly, lx - hw, ly);
+          fl(lx + hw, ly, Rx, ly);
+          if (ly > lowN) lowN = ly;
+        });
+      });
+      if (lowRail >= 0) {
+        fl(L, railY0, L, lowRail);   // 전원에서 내려와 전원선 접점을 지나 흐르는 줄까지
+        fl(Rx, lowN, Rx, railY0);    // 부하에서 N 으로
+        var fg = el('g', { 'class': 'sq-flowg', 'aria-hidden': 'true' }, svg);
+        fsegs.forEach(function (s) { flowLine(fg, s[0], s[1], s[2], s[3]); });
+      }
+    }
+
     function drawLock(p, x, yy) {
       el('rect', { x: x, y: yy + 6, width: 12, height: 9, rx: 1, 'class': 'sq-sym', style: 'fill:#fff;stroke-width:1.5' }, p);
       el('path', { d: 'M' + (x + 2.5) + ' ' + (yy + 6) + ' v-3 a3.5 3.5 0 0 1 7 0 v3', 'class': 'sq-sym', style: 'stroke-width:1.5' }, p);
@@ -389,6 +449,12 @@
 
   // ───────── 켜 보는 판 (조작 단추 + 계산 + 타이머) ─────────
   // cfg: { svg, ctrlEl, layout, devices, env, envLabels, controls, faults, init, showLive, probe, onRender, onProbe }
+  var flowPref = true;   // 「흐름 보기」: 한 화면 안의 켜 보는 판끼리 같이 쓴다(처음 켜짐)
+  var flowPanels = [];   // 바꾸면 살아 있는 판을 모두 다시 그린다
+  function setFlowPref(v) {
+    flowPref = v;
+    flowPanels.slice().forEach(function (fn) { fn(); });
+  }
   function LivePanel(cfg) {
     var self = {};
     var state = window.BTSeq.initState(cfg.devices, cfg.env || {});
@@ -399,10 +465,11 @@
     var timerId = null;
     var dead = false;
     var refreshers = [];
+    var onFlowPref = null;
 
     function render(focusKey) {
       drawLadder(cfg.svg, cfg.layout, cfg.devices, result, {
-        showLive: cfg.showLive, probe: cfg.probe, tags: tags, focusKey: focusKey || null,
+        showLive: cfg.showLive, probe: cfg.probe, tags: tags, focusKey: focusKey || null, flow: flowPref,
         onProbe: function (key, val, e) {
           tags[key] = val;
           if (cfg.onProbe) cfg.onProbe();
@@ -523,6 +590,22 @@
           stt.textContent = on ? '켜짐' : '꺼짐';
         });
       });
+      if (cfg.showLive) {
+        // 전기 흐름 켜고 끄기 + 범례 한 줄
+        var fb2 = h('button', null, host, '흐름 보기');
+        fb2.type = 'button';
+        var leg = h('p', 'sq-flow-legend', host, '주황 선 = 전기가 와 있음 · 움직이는 점선 = 전기가 흐르는 길(전원 → 부하 → N)');
+        var syncFlow = function () {
+          fb2.setAttribute('aria-pressed', flowPref ? 'true' : 'false');
+          leg.textContent = flowPref
+            ? '주황 선 = 전기가 와 있음 · 움직이는 점선 = 전기가 흐르는 길(전원 → 부하 → N)'
+            : '주황 선 = 전기가 와 있음';
+        };
+        fb2.addEventListener('click', function () { setFlowPref(!flowPref); });
+        refreshers.push(syncFlow);
+        onFlowPref = function () { if (dead) return; syncFlow(); render(null); };
+        flowPanels.push(onFlowPref);
+      }
       refreshCtrls();
     }
 
@@ -547,6 +630,8 @@
     self.destroy = function () {
       dead = true;
       if (timerId) { clearInterval(timerId); timerId = null; }
+      var fi = flowPanels.indexOf(onFlowPref);
+      if (fi >= 0) flowPanels.splice(fi, 1);
     };
     buildControls();
     render(null);

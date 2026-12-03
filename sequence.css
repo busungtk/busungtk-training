@@ -228,3 +228,19 @@
 @keyframes sq-draw-flowmove { from { stroke-dashoffset: 16; } to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) { .sq-flow-under, .sq-draw-flow { display: none; } .sq-draw-flowarrow { display: block; } }
 @media (prefers-reduced-motion: reduce) { .sq-draw-w, .sq-draw-sym, .sq-draw-mode button, .sq-draw-tool { transition: none; } }
+
+/* ── 절 4 냉동 시퀀스 짜기 (2026-12-03) ── */
+.sq-pane { min-width: 0; }
+.sq-steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 14px 0 6px; padding: 0; }
+.sq-step { font-size: .88rem; padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; color: var(--ink-2); transition: border-color .15s, background-color .15s; }
+.sq-step.cur { border-color: var(--accent); background: var(--accent-tint); color: var(--ink); font-weight: 700; }
+.sq-step.done { color: var(--ok); }
+.sq-step.lock { color: var(--muted); border-style: dashed; }
+.sq-ctrl-hint { flex-basis: 100%; font-size: .86rem; color: var(--ink-2); margin: 8px 0 0; max-width: 76ch; }
+.sq-ctrl-grp { flex-basis: 100%; font-size: .86rem; font-weight: 700; color: var(--ink-2); }
+.sq-diff { margin: 8px 0 8px 22px; max-width: 68ch; }
+.sq-diff li { margin: 6px 0; }
+@media (max-width: 520px) {
+  .sq-step { flex: 1 1 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .sq-step { transition: none; } }

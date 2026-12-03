@@ -51,7 +51,7 @@
 </div></header>
 
 <nav class="toc" aria-label="단원 목록"><div class="in">
-  <a href="#parts"><span class="n">01</span>부품 알기</a><a href="#basic"><span class="n">02</span>기초 회로 잇기</a><a href="#equip"><span class="n">03</span>우리 설비 회로</a><a href="sequence-builder.html"><span class="n">04</span>회로 빌더</a>
+  <a href="#parts"><span class="n">01</span>부품 알기</a><a href="#basic"><span class="n">02</span>기초 회로 잇기</a><a href="#equip"><span class="n">03</span>우리 설비 회로</a><a href="#walkin"><span class="n">04</span>냉동 시퀀스</a><a href="sequence-builder.html"><span class="n">05</span>회로 빌더</a>
 </div></nav>
 
 <main>
@@ -90,10 +90,21 @@
   <div class="sq-root" id="sq-equip-root"></div>
 </div></section>
 
+<!-- 04 냉동 시퀀스 짜기 -->
+<section class="section" id="walkin"><div class="wrap">
+  <div class="sec-head">
+    <div class="b-eyebrow">04 · 5주차</div>
+    <h2>냉동 시퀀스 짜기</h2>
+    <div class="meta"><span class="rec">권장</span></div>
+    <p class="gain">실제 워크인 제어반 도면 두 장을 부품으로 직접 짭니다. 보호 → 냉각 → 제상 · 팬 순서로 쌓고 단계마다 채점합니다.</p>
+  </div>
+  <div class="sq-root" id="sq-walkin-root"></div>
+</div></section>
+
 </main>
 
 <div class="wrap foot">
-  <p>회로 계산과 문제 자료는 sequence-engine.js · sequence-data.js 에서 읽어 옵니다. 설비 회로는 검수 전 초안이 섞여 있어 「권장」 단원으로 둡니다 (2026-12-02). 2026-12-03 직접 만들기 · 회로 빌더 추가.</p>
+  <p>회로 계산과 문제 자료는 sequence-engine.js · sequence-data.js 에서 읽어 옵니다. 설비 회로는 검수 전 초안이 섞여 있어 「권장」 단원으로 둡니다 (2026-12-02). 2026-12-03 직접 만들기 · 회로 빌더 · 냉동 시퀀스 짜기 추가.</p>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
@@ -101,8 +112,11 @@
 <script src="cases-data.js"></script>
 <script src="tracker.js" defer></script>
 <script src="sequence-engine.js" defer></script>
+<script src="sequence-net.js" defer></script>
 <script src="sequence-data.js" defer></script>
+<script src="sequence-draw-data.js" defer></script>
 <script src="sequence-build.js" defer></script>
+<script src="sequence-draw.js" defer></script>
 <script src="sequence-ui.js" defer></script>
 </body>
 </html>

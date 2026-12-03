@@ -164,8 +164,8 @@
     why: '제어반을 열었을 때 무엇이 접점이고 무엇이 부하인지 알아봐야 회로도가 읽힙니다.' });
   S({ id: 'seq:basic', anchor: 'basic', week: 3, studyMin: 60, q: 0, prereq: ['seq:parts'], title: '시퀀스 회로 · 기초 회로 잇기',
     why: '자기유지와 인터록을 한 번 직접 이어 보면, 처음 보는 제어반 회로도에서도 같은 꼴이 눈에 들어옵니다.' });
-  S({ id: 'seq:equip', anchor: 'equip', week: 4, studyMin: 30, q: 0, prereq: ['seq:basic'], title: '시퀀스 회로 · 우리 설비 회로 읽기',
-    why: '전기가 어디까지 오고 어디서 끊겼는지 따라가는 것이 전기 고장 진단의 전부입니다. 화면에서 먼저 연습합니다.' });
+  S({ id: 'seq:equip', anchor: 'equip', week: 4, studyMin: 45, q: 0, prereq: ['seq:basic'], title: '시퀀스 회로 · 우리 설비 회로 만들기',
+    why: '부품을 직접 놓아 보면 어느 것이 전원 쪽이고 어느 것이 안전장치인지 남습니다. 그다음 전기가 어디까지 오고 어디서 끊겼는지 따라가는 연습을 합니다.' });
 
   // ── 시공·제품 (products.html) — 단가 라이브러리 제품군·치수·등급·급배수 규칙 + 기술 교재 7장. 가격은 넣지 않는다
   var P = function (o) { add(Object.assign({ page: 'products.html', roles: ['tech', 'office'], topics: ['open'] }, o)); };

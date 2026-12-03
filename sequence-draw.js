@@ -61,7 +61,8 @@ var BTSeqDraw = (function () {
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   function fmt1(n) { return (Math.round(n * 10) / 10).toFixed(1); }
 
-  var CONTACT_KINDS = ['switch', 'push', 'sensor', 'trip', 'relay', 'timer', 'fuse'];
+  var CONTACT_KINDS = ['switch', 'push', 'sensor', 'trip', 'relay', 'timer', 'fuse', 'out'];
+  var TAG_CIRCLE_KINDS = ['ctrl', 'valve', 'buzzer', 'unit'];   // 동그라미 안에 tag 글자(정본 13.3)
   var LOAD_KINDS = ['lamp', 'heater', 'motor', 'relay', 'timer', 'valve', 'buzzer', 'unit', 'ctrl'];
   var LOAD3_KINDS = ['motor3', 'heater3'];
   function inList(list, x) { return list.indexOf(x) >= 0; }
@@ -188,7 +189,7 @@ var BTSeqDraw = (function () {
       if (p.t === 'load3') return inList(LOAD3_KINDS, d.kind);
       if (p.t === 'load') return inList(LOAD_KINDS, d.kind);
       if (!inList(CONTACT_KINDS, d.kind)) return false;
-      if (p.k === 'b' && d.kind === 'fuse') return false;
+      if (p.k === 'b' && (d.kind === 'fuse' || d.kind === 'out')) return false;
       if (p.k === 'b' && d.kind === 'switch' && d.poles > 1) return false;
       if (p.k === 'm') return (d.kind === 'relay' || d.kind === 'trip') && d.main === 3;
       return true;
@@ -398,7 +399,7 @@ var BTSeqDraw = (function () {
       var touch = partPoints(p, devices).some(function (q) { return q[0] === x && q[1] === y; });
       if (!touch) return;
       var role;
-      if (sp.kind === 'load') role = (sp.def && (sp.def.kind === 'relay' || sp.def.kind === 'timer')) ? '코일' : '부하';
+      if (sp.kind === 'load') role = (sp.def && (sp.def.kind === 'relay' || sp.def.kind === 'timer')) ? '코일' : (sp.def && sp.def.kind === 'ctrl') ? '본체' : '부하';
       else role = sp.k === 'm' ? '주접점' : sp.k + '접점';
       out.push(name + ' ' + role);
     });
@@ -710,10 +711,13 @@ var BTSeqDraw = (function () {
         }
       });
       var first = cells[0], last = cells[cells.length - 1];
+      // tag 가 동그라미 안에 들어간 부품은 판 옆에 같은 글자를 또 적지 않는다(딱지가 있으면 딱지만)
+      var ltext = tagInside(def) ? '' : name;
+      if (!ltext && !marks.length) return;
       if (p.d === 'v') {
-        labels.push({ text: name, marks: marks, x: (px(last.x1) + px(last.x2)) / 2 + 16, y: (py(last.y1) + py(last.y2)) / 2 + 4, anchor: 'start' });
+        labels.push({ text: ltext, marks: marks, x: (px(last.x1) + px(last.x2)) / 2 + 16, y: (py(last.y1) + py(last.y2)) / 2 + 4, anchor: 'start' });
       } else {
-        labels.push({ text: name, marks: marks, x: (px(first.x1) + px(first.x2)) / 2, y: (py(first.y1) + py(first.y2)) / 2 - 14, anchor: 'middle', below: true });
+        labels.push({ text: ltext, marks: marks, x: (px(first.x1) + px(first.x2)) / 2, y: (py(first.y1) + py(first.y2)) / 2 - 14, anchor: 'middle', below: true });
       }
     });
 
@@ -814,9 +818,10 @@ var BTSeqDraw = (function () {
     leads(el, g, half, half, c1n, c2n);
     var sym = 'sq-draw-sym';
     if (kind === 'lamp') {
-      var col = def.color === 'red' ? 'var(--bad)' : def.color === 'yellow' ? AMBER : def.color === 'white' ? 'var(--accent-tint)' : 'var(--ok)';
-      var stroke = def.color === 'white' ? 'var(--accent)' : col;
-      el('circle', { cx: 0, cy: 0, r: 10, 'class': sym, style: on ? 'fill:' + col + ';stroke:' + stroke : 'fill:#fff' }, g);
+      var white = def.color === 'white';   // 켜진 흰색 = 흰 바탕에 굵은 테두리
+      var col = def.color === 'red' ? 'var(--bad)' : def.color === 'yellow' ? AMBER : white ? '#fff' : 'var(--ok)';
+      var stroke = white ? 'var(--ink)' : col;
+      el('circle', { cx: 0, cy: 0, r: 10, 'class': sym, style: on ? 'fill:' + col + ';stroke:' + stroke + (white ? ';stroke-width:3.5' : '') : 'fill:#fff' }, g);
       var dd = 7, xs = (on && def.color !== 'white') ? 'stroke:#fff' : '';
       el('line', { x1: -dd, y1: -dd, x2: dd, y2: dd, 'class': sym, style: xs }, g);
       el('line', { x1: -dd, y1: dd, x2: dd, y2: -dd, 'class': sym, style: xs }, g);
@@ -829,11 +834,17 @@ var BTSeqDraw = (function () {
     } else if (kind === 'relay' || kind === 'timer') {
       el('circle', { cx: 0, cy: 0, r: 10, 'class': sym, style: 'fill:#fff;' + (on ? 'stroke:var(--accent);stroke-width:3.5' : '') }, g);
       if (kind === 'timer') el('text', { x: cx, y: cy + 4, 'text-anchor': 'middle', 'class': 'sq-draw-glyph' }, outer, 'T');
-    } else {   // valve · buzzer · unit · ctrl: 네모
-      el('rect', { x: -10, y: -8, width: 20, height: 16, 'class': sym, style: 'fill:' + (on ? 'var(--accent-tint)' : '#fff') + (on ? ';stroke:var(--accent);stroke-width:3.5' : '') }, g);
-      var gl = kind === 'valve' ? 'V' : kind === 'buzzer' ? 'B' : '';
-      if (gl) el('text', { x: cx, y: cy + 4, 'text-anchor': 'middle', 'class': 'sq-draw-glyph' }, outer, gl);
+    } else {   // ctrl · valve · buzzer · unit: 동그라미 안에 tag 글자(정본 13.3). 켜짐은 코일 · 모터와 같은 굵은 테두리
+      el('circle', { cx: 0, cy: 0, r: 10, 'class': sym, style: 'fill:#fff;' + (on ? 'stroke:var(--accent);stroke-width:3.5' : '') }, g);
+      if (tagInside(def)) {
+        var tg = String(def.tag);
+        el('text', { x: cx, y: cy + 3, 'text-anchor': 'middle', 'class': 'sq-draw-glyph', style: 'font-size:' + (tg.length <= 2 ? 10 : tg.length === 3 ? 8 : 7) + 'px' }, outer, tg);
+      }
     }
+  }
+  // 동그라미(지름 20) 안에 들어갈 만큼 짧은 tag 가 있는 새 부하 종류인가
+  function tagInside(def) {
+    return !!def && inList(TAG_CIRCLE_KINDS, def.kind) && isStr(def.tag) && def.tag.length > 0 && def.tag.length <= 4;
   }
   // 3상 부하: 점 세 개 U V W, 몸통은 그 아래
   function drawLoad3(g, el, p, def, on, px, py, net) {
@@ -882,14 +893,16 @@ var BTSeqDraw = (function () {
     var self = {};
     var host = cfg.host;
     var devices = cfg.devices || {}, env = cfg.env || {}, envLabels = cfg.envLabels || {}, pieces = cfg.pieces || [];
+    var readOnly = !!cfg.readOnly, busy = false;   // cleanNow 가 읽으므로 그림을 처음 정리하기 전에 둔다
     var spec = { w: cfg.w || 16, h: cfg.h || 12, src: (cfg.src || ['R', 'N']).slice() };
     var drawing = cleanNow(cfg.board || null);
     var tool = 'wire', sel = null, mode = 'edit';
-    var past = [], zoom = 1, start = null, hover = null, cursor = { x: 0, y: 0 }, focused = false;
+    var past = [], zoom = ZOOMS.indexOf(cfg.zoom) >= 0 ? cfg.zoom : 1, start = null, hover = null, cursor = { x: 0, y: 0 }, focused = false;
     var state = null, result = null, faults = [], tags = {}, probeN = 0, timerId = null, dead = false, flowOn = true;
     var refreshers = [];
 
-    function pieceNames() { return pieces.map(function (p) { return isStr(p) ? p : p.s; }); }
+    // 모범 그림 보기(readOnly)는 조각 목록이 없다 — 목록으로 거르지 않는다
+    function pieceNames() { return readOnly ? undefined : pieces.map(function (p) { return isStr(p) ? p : p.s; }); }
     function cleanNow(raw) {
       return clean(raw === undefined ? drawing : raw, { devices: devices, pieces: pieceNames(), w: spec.w, h: spec.h, src: spec.src });
     }
@@ -941,6 +954,10 @@ var BTSeqDraw = (function () {
     var judge = u.makeJudge(host);
     var hintEl = h('div', 'sq-hints', host);
 
+    if (readOnly) {
+      bar.hidden = true; toolNote.hidden = true; self.trayEl.hidden = true; bClear.hidden = true;
+      if (bGrade) bGrade.hidden = true;
+    }
     function notify() { if (cfg.onUpdate) cfg.onUpdate(self); }
     function baseW() { return OX + (drawing.w - 1) * STEP + 48; }
     function baseH() { return OY + (drawing.h - 1) * STEP + 84; }
@@ -966,16 +983,16 @@ var BTSeqDraw = (function () {
     }
     function paintHints() {
       hintEl.textContent = '';
-      if (mode !== 'edit') return;
+      if (mode !== 'edit' || readOnly) return;
       hints(drawing, devices).forEach(function (t) { h('p', null, hintEl, t); });
     }
     function paintTools() {
       var live = mode === 'live';
       Object.keys(toolBtns).forEach(function (k) {
         toolBtns[k].setAttribute('aria-pressed', tool === k ? 'true' : 'false');
-        toolBtns[k].disabled = live;
+        toolBtns[k].disabled = live || busy;
       });
-      bUndo.disabled = live || !past.length;
+      bUndo.disabled = live || busy || !past.length;
       toolNote.textContent = live ? '' : MSG.tool[tool];
     }
     function refreshAll() {
@@ -1017,13 +1034,15 @@ var BTSeqDraw = (function () {
         var on = sel === pc.s && tool === 'part';
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
         b.setAttribute('aria-label', label + ' ' + pc.text + (pc.sub ? ' ' + pc.sub : '') + (placed ? ' (판에 있음)' : '') + ' 고르기');
-        b.disabled = mode === 'live';
+        b.disabled = mode === 'live' || busy;
         b.addEventListener('click', function () { self.setSel(on ? null : pc.s); });
       });
     };
 
     // ── 고치기 ──
+    function frozen() { return busy || (readOnly && mode !== 'live'); }
     function commit(r) {
+      if (frozen()) return false;
       if (!r.changed) {
         if (r.msg) judge.show('warn', '', r.msg);
         return false;
@@ -1056,6 +1075,7 @@ var BTSeqDraw = (function () {
     function pointPress(x, y, byKey) {
       cursor = { x: x, y: y };
       if (mode === 'live') { probe(x, y); return; }
+      if (frozen()) return;
       if (tool === 'wire') { wirePress(x, y); return; }
       if (tool === 'dot') { commit(toggleDot(drawing, x, y)); return; }
       if (tool === 'part') {
@@ -1068,7 +1088,7 @@ var BTSeqDraw = (function () {
       if (drawing === before && byKey) judge.show('', '', MSG.keyErase);
     }
     function cellPress(target) {
-      if (mode !== 'edit') return;
+      if (mode !== 'edit' || frozen()) return;
       if (tool === 'part') {
         if (selIsLoad3()) { judge.show('', '', MSG.load3Pt); return; }
         partPress(target);
@@ -1119,6 +1139,7 @@ var BTSeqDraw = (function () {
       return t;
     }
     svg.addEventListener('click', function (e) {
+      if (frozen() && mode !== 'live') return;
       var t = targetAt(toBase(e));
       if (!t) return;
       try { svg.focus({ preventScroll: true }); } catch (e1) {}
@@ -1129,7 +1150,7 @@ var BTSeqDraw = (function () {
     });
     svg.addEventListener('pointermove', function (e) {
       if (e.pointerType && e.pointerType !== 'mouse') return;
-      var t = mode === 'edit' ? targetAt(toBase(e)) : null;
+      var t = mode === 'edit' && !frozen() ? targetAt(toBase(e)) : null;
       var key = t ? (t.kind + t.x + ',' + t.y + (t.dir || '') + (t.i == null ? '' : '#' + t.i)) : '';
       var old = hover ? (hover.kind + hover.x + ',' + hover.y + (hover.dir || '') + (hover.i == null ? '' : '#' + hover.i)) : '';
       if (key === old) return;
@@ -1164,7 +1185,7 @@ var BTSeqDraw = (function () {
       else if (k === 'ArrowUp') dy = -1; else if (k === 'ArrowDown') dy = 1;
       if (dx || dy) {
         e.preventDefault();
-        if (e.shiftKey && mode === 'edit' && (tool === 'part' || tool === 'erase')) {
+        if (e.shiftKey && mode === 'edit' && !frozen() && (tool === 'part' || tool === 'erase')) {
           var c = dx > 0 ? { x: cursor.x, y: cursor.y, dir: 'h' } : dx < 0 ? { x: cursor.x - 1, y: cursor.y, dir: 'h' }
             : dy > 0 ? { x: cursor.x, y: cursor.y, dir: 'v' } : { x: cursor.x, y: cursor.y - 1, dir: 'v' };
           if (cellInBoard(drawing, cellFrom(c.x, c.y, c.dir))) cellPress({ kind: 'cell', x: c.x, y: c.y, dir: c.dir });
@@ -1229,10 +1250,22 @@ var BTSeqDraw = (function () {
       var n = list.filter(function (x) { return x.indexOf(pre) === 0; }).length;
       return n > 1 ? ((devices[id] && devices[id].label) || id) + ' · ' : '';
     }
-    function buildControls(list) {
+    function isOutCtrl(c) { return !!(devices[c] && devices[c].kind === 'out'); }
+    function buildControls(list0) {
       ctrlEl.textContent = '';
       refreshers = [];
+      // 컨트롤러 출력은 따로 모아 맨 뒤에 둔다
+      var list = list0.filter(function (c) { return !isOutCtrl(c); }).concat(list0.filter(isOutCtrl));
+      var outNoted = false;
       list.forEach(function (c) {
+        if (isOutCtrl(c) && !outNoted) {
+          outNoted = true;
+          var on = h('p', 'sq-note', ctrlEl);
+          on.style.flex = '0 0 100%';
+          on.style.margin = '4px 0 0';
+          h('b', null, on, '컨트롤러 출력 ');
+          on.appendChild(document.createTextNode('컨트롤러가 정하는 출력을 손으로 켜 봅니다. 컨트롤러에 전원이 없으면 출력이 닫히지 않습니다.'));
+        }
         if (c.indexOf('env:') === 0) {
           var name = c.slice(4);
           var lab = h('label', null, ctrlEl);
@@ -1274,7 +1307,7 @@ var BTSeqDraw = (function () {
         }
         var dev = devices[c] || {};
         if (dev.kind === 'push') {
-          var pb = h('button', 'push', ctrlEl, dev.label || c);
+          var pb = h('button', 'push', ctrlEl, dev.controlLabel || dev.label || c);
           pb.type = 'button';
           pb.title = '누르고 있는 동안만 눌립니다';
           var down = false;
@@ -1296,7 +1329,7 @@ var BTSeqDraw = (function () {
         }
         var sb = h('button', null, ctrlEl);   // 유지형 스위치
         sb.type = 'button';
-        h('span', null, sb, dev.label || c);
+        h('span', null, sb, dev.controlLabel || dev.label || c);
         var stt = h('span', 'st', sb, '꺼짐');
         sb.addEventListener('click', function () { act(['toggle', c]); });
         refreshers.push(function (st) {
@@ -1319,6 +1352,7 @@ var BTSeqDraw = (function () {
       notify();
     }
     function startLive() {
+      if (busy) return;
       var N = NET();
       if (!N || !N.settle || !N.initState || !N.apply) { judge.show('warn', '', ERR_TEXT); return; }
       var cd = cleanNow();
@@ -1365,7 +1399,11 @@ var BTSeqDraw = (function () {
     });
     bRearm.addEventListener('click', function () { act(['rearm']); });
     if (bGrade) bGrade.addEventListener('click', function () { cfg.onGrade(self); });
-    bClear.addEventListener('click', function () { self.clear(); });
+    bClear.addEventListener('click', function () {
+      var has = drawing.wires.length || drawing.parts.length;
+      if (cfg.confirmClear && has && !window.confirm(cfg.confirmClear)) return;
+      self.clear();
+    });
     bUndo.addEventListener('click', function () {
       var r = popUndo(past);
       if (!r || mode !== 'edit') return;
@@ -1433,6 +1471,7 @@ var BTSeqDraw = (function () {
       notify();
     };
     self.update = function (o) {
+      if (o.controls) cfg.controls = o.controls;
       if (o.devices) devices = o.devices;
       if (o.env) env = o.env;
       if (o.envLabels) envLabels = o.envLabels;
@@ -1447,6 +1486,15 @@ var BTSeqDraw = (function () {
       drawing = nd;
       refreshAll();
       notify();
+    };
+    // 채점이 도는 동안 그리기 · 전원 넣기 · 비우기 · 채점을 잠근다
+    self.setBusy = function (b) {
+      busy = !!b;
+      bPower.disabled = busy;
+      bClear.disabled = busy;
+      if (bGrade) bGrade.disabled = busy;
+      paintTools();
+      if (cfg.tray !== false) renderTray();
     };
     self.destroy = stopLive;
     // 화면에서 숨길 때(형식 바꾸기): 켜 보던 판은 고치기로 돌려 타이머를 멈춘다
@@ -1731,7 +1779,8 @@ var BTSeqDraw = (function () {
   }
 
   // ───────── 형식 단추 「빈칸 넣기 | 자유 형식」 ─────────
-  // bar 안의 button[data-mode="grid"|"draw"] 를 켜고 끄며, panes = { grid: 요소, draw: 요소 } 를 보였다 숨긴다
+  // bar 안의 button[data-mode="grid"|"draw"] 를 켜고 끄며, panes = { grid: 요소, draw: 요소 } 를 보였다 숨긴다.
+  // 한 페이지에 여러 개를 둘 수 있다: 모두 같은 값(bt-seq-mode)을 읽고, 하나를 바꾸면 문서에 'sq-mode-change' 를 쏘아 나머지도 따라 바뀐다.
   function initModeSwitch(bar, panes, note) {
     var NOTES = {
       grid: '줄과 칸에 부품을 넣어 회로를 만듭니다.',
@@ -1747,19 +1796,427 @@ var BTSeqDraw = (function () {
       panes.draw.hidden = cur !== 'draw';
       if (note) note.textContent = NOTES[cur];
     }
+    // 바뀐 값을 받는다(내가 눌렀든 다른 단추 줄이 눌렸든 같은 길)
+    function apply(m) {
+      m = m === 'draw' ? 'draw' : 'grid';
+      if (m === cur) return;
+      var gone = panes[cur];
+      cur = m;
+      paint();
+      // 숨긴 쪽 판에 알린다: 켜 보던 판의 타이머를 멈추게
+      try { gone.dispatchEvent(new CustomEvent('sq-pane-hide')); } catch (e) {}
+    }
+    document.addEventListener('sq-mode-change', function (e) { apply(e && e.detail); });
     Array.prototype.forEach.call(buttons, function (b) {
       b.addEventListener('click', function () {
         var m = b.getAttribute('data-mode') === 'draw' ? 'draw' : 'grid';
         if (m === cur) return;
-        var gone = panes[cur];
-        cur = m;
-        lsSet(MODE_KEY, cur);
-        paint();
-        // 숨긴 쪽 판에 알린다: 켜 보던 판의 타이머를 멈추게
-        try { gone.dispatchEvent(new CustomEvent('sq-pane-hide')); } catch (e) {}
+        lsSet(MODE_KEY, m);
+        var sent = false;
+        try { document.dispatchEvent(new CustomEvent('sq-mode-change', { detail: m })); sent = true; } catch (e) {}
+        if (!sent) apply(m);
       });
     });
     paint();
+  }
+
+  // ───────── 자유 형식 화면 공통 도구 ─────────
+  function DD() { return (typeof window !== 'undefined' && window.BTSeqDrawData) || null; }
+
+  // 저장 글자 → 정리한 그림(깨진 글자 · 없는 조각 · 판 밖은 버린다). opts = ops.clean 의 opts
+  function parseBoard(str, opts) {
+    var raw = null;
+    try { raw = JSON.parse(str || 'null'); } catch (e) { raw = null; }
+    return clean(raw, opts);
+  }
+  // 단계 정하기: 저장 표시(통과한 마지막 단계 번호)와 기록(통과한 가장 큰 단계 번호) 중 큰 쪽.
+  // passed = 통과한 단계 수, cur = 지금 단계(0부터, 통과하지 않은 첫 단계 — 다 통과했으면 마지막), done = 모두 통과
+  function pickStage(saved, recorded, count) {
+    var a = isInt(saved) ? saved : 0, b = isInt(recorded) ? recorded : 0;
+    var passed = Math.max(0, Math.min(count, Math.max(a, b)));
+    return { passed: passed, cur: Math.min(passed, count - 1), done: passed >= count };
+  }
+  // 시간으로 끊어 돌린다. runner.step(n) 은 n 상태를 돌고 끝났으면 결과를, 아직이면 null 을 돌려준다.
+  // 한 번에 budget(ms) 어치만 돌고 wait 로 숨을 돌려 주므로 화면이 얼지 않는다. o = { total, budget, chunk, now, wait, onProgress(0~1), onDone(결과) }
+  function sliceRun(runner, o) {
+    var budget = o.budget || 40, chunk = o.chunk || 8, total = o.total || 1, steps = 0, stopped = false;
+    var now = o.now || function () { return Date.now(); };
+    var wait = o.wait || function (fn) { setTimeout(fn, 0); };
+    function tick() {
+      if (stopped) return;
+      var t0 = now(), r = null;
+      do { r = runner.step(chunk); steps += chunk; } while (!r && now() - t0 < budget);
+      if (r) { if (o.onProgress) o.onProgress(1); o.onDone(r); return; }
+      if (o.onProgress) o.onProgress(Math.min(0.99, steps / total));
+      wait(tick);
+    }
+    wait(tick);
+    return { cancel: function () { stopped = true; } };
+  }
+  ops.parseBoard = parseBoard;
+  ops.pickStage = pickStage;
+  ops.sliceRun = sliceRun;
+
+  function errBox(host) {
+    host.textContent = '';
+    var p = document.createElement('p');
+    p.className = 'sq-err';
+    p.textContent = ERR_TEXT;
+    host.appendChild(p);
+    return { destroy: function () {}, pause: function () {} };
+  }
+  // 숨겨질 때(sq-pane-hide 가 host 나 그 부모 · 자식에 옴) · 페이지를 떠날 때 pause 를 부른다. 돌려주는 함수가 걸어 둔 것을 푼다
+  function bindHide(host, pause) {
+    function onHide(e) {
+      var t = e && e.target;
+      if (t && t.nodeType === 1 && (t === host || t.contains(host) || host.contains(t))) pause();
+    }
+    function onPage() { pause(); }
+    document.addEventListener('sq-pane-hide', onHide, true);
+    window.addEventListener('pagehide', onPage);
+    return function () {
+      document.removeEventListener('sq-pane-hide', onHide, true);
+      window.removeEventListener('pagehide', onPage);
+    };
+  }
+  // 판 저장 한 벌: 바뀐 글자만 쓰고, 못 쓰면 한 번만 알린다
+  function boardSaver(key, noteEl) {
+    var last = null, warned = false;
+    return function (drawing) {
+      var s = JSON.stringify(drawing);
+      if (s === last) return;
+      last = s;
+      if (!lsSet(key, s) && !warned) {
+        warned = true;
+        noteEl.textContent = '이 기기에 저장하지 못했습니다. 새로 고치면 판이 비워집니다.';
+      }
+    };
+  }
+  function pieceNamesOf(pieces) { return (pieces || []).map(function (p) { return isStr(p) ? p : p.s; }); }
+  function cfgOpts(c) { return { devices: c.devices, pieces: pieceNamesOf(c.pieces), w: c.w, h: c.h, src: c.src }; }
+
+  // ───────── 기초 과제 8개 자유 형식 ─────────
+  function basicDraw(host, opts) {
+    var u = U(), h = u && u.h;
+    var D = window.BTSeqData, data = DD();
+    if (!u || !D || !D.missions || !data || !data.basic || !NET() || !NET().runChecks) return errBox(host);
+    var missions = D.missions, UNIT = 'seq:basic';
+    var cur = 0, board = null, cfg = null, dead = false;
+    host.textContent = '';
+
+    var grid = h('div', 'sq-basic', host);
+    var nav = h('nav', null, grid);
+    nav.setAttribute('aria-label', '과제 목록');
+    var ul = h('ul', 'sq-list', nav);
+    var main = h('div', 'sq-main', grid);
+    var title = h('h3', null, main);
+    title.style.marginTop = '0';
+    var goal = h('p', 'sq-goal', main);
+    var boardHost = h('div', null, main);
+    var note = h('p', 'sq-note', main);
+
+    function recKey(m) { return UNIT + '#' + m.id + '-draw'; }
+    function renderList() {
+      var a = document.activeElement;
+      var fi = (a && ul.contains(a)) ? Array.prototype.indexOf.call(ul.querySelectorAll('button'), a) : -1;
+      ul.textContent = '';
+      missions.forEach(function (m, i) {
+        var li = h('li', null, ul);
+        var b = h('button', null, li);
+        b.type = 'button';
+        if (i === cur) b.setAttribute('aria-current', 'true');
+        h('span', 'no', b, String(i + 1));
+        h('span', null, b, m.title);
+        if (u.isPassed(recKey(m))) h('span', 'pass', b, '통과');
+        b.addEventListener('click', function () { if (i !== cur) load(i); });
+      });
+      if (fi >= 0) { var nb = ul.querySelectorAll('button')[fi]; if (nb) { try { nb.focus(); } catch (e) {} } }
+    }
+    function stopBoard() { if (board) { board.pause(); board.destroy(); board = null; } }
+    function load(i) {
+      stopBoard();
+      cur = i;
+      var m = missions[cur];
+      cfg = data.basic(m);
+      title.textContent = m.title;
+      goal.textContent = m.goal;
+      note.textContent = '';
+      boardHost.textContent = '';
+      var key = 'bt-seq-draw-basic-' + m.id;
+      var save = boardSaver(key, note);
+      board = DrawBoard({
+        host: boardHost, devices: cfg.devices, env: cfg.env, envLabels: cfg.envLabels, src: cfg.src, w: cfg.w, h: cfg.h,
+        pieces: cfg.pieces, controls: cfg.controls || [],
+        board: parseBoard(lsGet(key), cfgOpts(cfg)),
+        onUpdate: function (self) { save(self.getDrawing()); },
+        onGrade: grade
+      });
+      renderList();
+    }
+    function grade(self) {
+      var m = missions[cur], r;
+      try { r = NET().runChecks(cfg.task, self.getCleanDrawing()); } catch (e) { self.judge.show('warn', '', ERR_TEXT); return; }
+      if (r.pass) self.judge.show('ok', '통과', m.learn);
+      else self.judge.show('bad', '', r.message);
+      // 기초 과제는 채점할 때마다 남긴다(빈칸 넣기 판과 같다). 모범 그림은 사이트 자료에 없어 보이지 않는다
+      u.record(UNIT, recKey(m), !!r.pass, note);
+      renderList();
+    }
+    function pause() { if (board) board.pause(); }
+    var unbind = bindHide(host, pause);
+    var offPassed = u.onPassed(function () { if (!dead) renderList(); });
+    load(0);
+    return {
+      pause: pause,
+      destroy: function () { dead = true; unbind(); stopBoard(); if (typeof offPassed === 'function') offPassed(); }
+    };
+  }
+
+  // ───────── 보온배식대 직접 만들기 자유 형식 ─────────
+  function equipDraw(host, eq, opts) {
+    opts = opts || {};
+    var u = U(), h = u && u.h, data = DD();
+    if (!u || !eq || !eq.build || !data || !data.equip || !NET() || !NET().runChecks) return errBox(host);
+    var UNIT = 'seq:equip', REC_KEY = UNIT + '#bm-build-draw';
+    var cfg = data.equip(eq), dead = false, model = null, modelBox = null;
+    host.textContent = '';
+
+    h('p', 'sq-goal', host, eq.build.goal);
+    if (eq.build.rules && eq.build.rules.length) {
+      var ul = h('ul', 'sq-rules', host);
+      eq.build.rules.forEach(function (t) { h('li', null, ul, t); });
+    }
+    var boardHost = h('div', null, host);
+    var note = h('p', 'sq-note', host);
+    var modelHost = h('div', null, host);
+
+    var key = 'bt-seq-draw-equip-' + eq.id;
+    var save = boardSaver(key, note);
+    var board = DrawBoard({
+      host: boardHost, devices: cfg.devices, env: cfg.env, envLabels: cfg.envLabels, src: cfg.src, w: cfg.w, h: cfg.h,
+      pieces: cfg.pieces, controls: cfg.controls || [],
+      board: parseBoard(lsGet(key), cfgOpts(cfg)),
+      onUpdate: function (self) { save(self.getDrawing()); },
+      onGrade: grade
+    });
+
+    function showModel() {
+      if (model || !cfg.model) return;
+      modelBox = h('div', 'sq-sub', modelHost);
+      h('h4', null, modelBox, '완성 회로');
+      h('p', 'sq-note', modelBox, '모범 그림입니다. 고칠 수는 없고, 전원을 넣어 켜 볼 수 있습니다. 만든 회로와 견주어 보세요.');
+      model = DrawBoard({
+        host: h('div', null, modelBox), readOnly: true, devices: cfg.devices, env: cfg.env, envLabels: cfg.envLabels,
+        src: cfg.model.src || cfg.src, w: cfg.model.w || cfg.w, h: cfg.model.h || cfg.h,
+        board: cfg.model, controls: cfg.controls || [], zoom: 0.75
+      });
+    }
+    function grade(self) {
+      var r;
+      try { r = NET().runChecks(cfg.task, self.getCleanDrawing()); } catch (e) { self.judge.show('warn', '', ERR_TEXT); return; }
+      if (r.pass) self.judge.show('ok', '통과', eq.build.learn + ' 아래에 완성 회로가 열렸습니다. 만든 회로와 견주어 보세요.');
+      else self.judge.show('bad', '', r.message);
+      // 통과한 뒤에는 기록을 건드리지 않는다(만든 판으로 이것저것 해 보다가 통과가 오답으로 덮이지 않게)
+      if (!u.isPassed(REC_KEY)) u.record(UNIT, REC_KEY, !!r.pass, note, true);
+      if (r.pass) {
+        showModel();
+        if (opts.onPass) opts.onPass();
+      }
+    }
+    function pause() { board.pause(); if (model) model.pause(); }
+    var unbind = bindHide(host, pause);
+    if (u.isPassed(REC_KEY)) showModel();
+    var offPassed = u.onPassed(function () { if (!dead && u.isPassed(REC_KEY)) showModel(); });
+    return {
+      pause: pause,
+      destroy: function () {
+        dead = true; unbind(); pause(); board.destroy(); if (model) model.destroy();
+        if (typeof offPassed === 'function') offPassed();
+      }
+    };
+  }
+
+  // ───────── 워크인 냉동 시퀀스 자유 형식 ①~④ ─────────
+  var STAGE_NO = ['①', '②', '③', '④', '⑤', '⑥'];
+  function walkinDraw(host, wk, opts) {
+    opts = opts || {};
+    var u = U(), h = u && u.h, data0 = DD();
+    var data = (u && wk && data0 && data0.walkin) ? data0.walkin(wk.id) : null;
+    if (!data || !data.stages || !data.stages.length || !NET() || !NET().tableRunner) return errBox(host);
+    var UNIT = 'seq:walkin', stages = data.stages, n = stages.length;
+    var BKEY = 'bt-seq-draw-walkin-' + wk.id, SKEY = 'bt-seq-draw-walkin-stage-' + wk.id;
+    function recKey(k) { return UNIT + '#' + wk.id + '-' + k + '-draw'; }   // k = 단계 번호(1부터)
+    function recordedMax() {
+      var m = 0;
+      for (var k = 1; k <= n; k++) if (u.isPassed(recKey(k))) m = k;
+      return m;
+    }
+    function savedStage() { var v = parseInt(lsGet(SKEY), 10); return isFinite(v) ? v : 0; }
+
+    var pick0 = pickStage(savedStage(), recordedMax(), n);
+    var passedN = pick0.passed, cur = pick0.cur;
+    var grading = false, job = null, peeked = false, dead = false, model = null;
+    host.textContent = '';
+
+    var stageList = h('ul', 'sq-list', host);
+    stageList.setAttribute('aria-label', '단계');
+    var goal = h('p', 'sq-goal', host);
+    var rulesEl = h('ul', 'sq-rules', host);
+    var boardHost = h('div', null, host);
+    var note = h('p', 'sq-note', host);
+    var nextRow = h('div', 'sq-btns', host);
+    var bNext = h('button', 'b-btn b-pri', nextRow, '다음 단계로'); bNext.type = 'button';
+    var peekRow = h('div', 'sq-btns', host);
+    var bPeek = h('button', 'b-btn', peekRow, '완성 회로 먼저 보기'); bPeek.type = 'button';
+    var modelHost = h('div', null, host);
+
+    function rulesUpTo(k) {
+      var out = [], seen = {};
+      for (var i = 0; i <= k; i++) {
+        (stages[i].rules || []).forEach(function (t) { if (!seen[t]) { seen[t] = true; out.push(t); } });
+      }
+      return out;
+    }
+    function paintStage() {
+      stageList.textContent = '';
+      stages.forEach(function (st, i) {
+        var li = h('li', null, stageList);
+        var b = h('button', null, li);
+        b.type = 'button';
+        b.disabled = i !== cur;   // 단계는 앞으로만 간다 — 지난 단계는 다시 열지 않는다
+        if (i === cur) b.setAttribute('aria-current', 'true');
+        h('span', 'no', b, STAGE_NO[i] || String(i + 1));
+        h('span', null, b, st.title);
+        if (i < passedN) h('span', 'pass', b, '✓');
+        else if (i > cur) h('span', 'sq-note', b, '잠김');
+      });
+      goal.textContent = stages[cur].goal;
+      rulesEl.textContent = '';
+      rulesUpTo(cur).forEach(function (t) { h('li', null, rulesEl, t); });
+      bNext.hidden = grading || !(passedN > cur && cur < n - 1);
+      var open = passedN >= n || peeked;
+      peekRow.hidden = open;
+      if (open) showModel();
+    }
+
+    function showModel() {
+      if (model || !data.model) return;
+      var box = h('div', 'sq-sub', modelHost);
+      h('h4', null, box, '완성 회로 켜 보기');
+      h('p', 'sq-note', box, '모범 그림입니다. 고칠 수는 없고, 전원을 넣어 켜 볼 수 있습니다. 조작 단추는 ' + (STAGE_NO[n - 1] || n) + '단계까지의 입력입니다.');
+      model = DrawBoard({
+        host: h('div', null, box), readOnly: true, devices: data.devices, env: data.env, envLabels: data.envLabels,
+        src: data.model.src || data.src, w: data.model.w || data.w, h: data.model.h || data.h,
+        board: data.model, controls: stages[n - 1].controls || [], zoom: 0.75
+      });
+      if (data.read && data.read.length) {
+        h('h4', null, box, '읽는 순서');
+        var ol = h('ol', null, box);
+        data.read.forEach(function (t) { h('li', null, ol, t); });
+      }
+      if (data.diff && data.diff.length) {
+        h('h4', null, box, '도면과 견주기');
+        var dl = h('ul', null, box);
+        data.diff.forEach(function (t) { h('li', null, dl, t); });
+      }
+    }
+
+    var save = boardSaver(BKEY, note);
+    var board = DrawBoard({
+      host: boardHost, devices: data.devices, env: data.env, envLabels: data.envLabels, src: data.src, w: data.w, h: data.h,
+      pieces: stages[cur].pieces, zoom: 0.75,
+      controls: function () { return stages[cur].controls || []; },
+      confirmClear: '판을 모두 비울까요? 통과한 단계는 그대로입니다.',
+      board: parseBoard(lsGet(BKEY), { devices: data.devices, pieces: pieceNamesOf(stages[cur].pieces), w: data.w, h: data.h, src: data.src }),
+      onUpdate: function (self) { save(self.getDrawing()); },
+      onGrade: grade
+    });
+
+    function grade(self) {
+      if (grading) return;
+      var at = cur, st = stages[at], runner;
+      try { runner = NET().tableRunner(st.task, self.getCleanDrawing()); } catch (e) { self.judge.show('warn', '', ERR_TEXT); return; }
+      grading = true;
+      self.setBusy(true);
+      bNext.hidden = true;
+      var total = Math.pow(2, (st.task.inputs || []).length), shown = -1;
+      self.judge.show('', '', '채점 중… 0%');
+      job = sliceRun(runner, {
+        total: total,
+        onProgress: function (f) {
+          var pct = Math.floor(f * 10) * 10;   // 10% 단위로만 바꾼다(읽어 주는 장치가 너무 자주 읽지 않게)
+          if (pct !== shown && f < 1) { shown = pct; self.judge.show('', '', '채점 중… ' + pct + '%'); }
+        },
+        onDone: function (r) { finish(r, at); }
+      });
+    }
+    function finish(r, at) {
+      job = null;
+      grading = false;
+      board.setBusy(false);
+      var st = stages[at], k = at + 1, key = recKey(k);
+      if (r.pass) {
+        board.judge.show('ok', '통과', st.learn + (at === n - 1 ? ' 아래에 완성 회로가 열렸습니다. 만든 회로와 견주어 보세요.' : ''));
+        passedN = Math.max(passedN, k);
+        lsSet(SKEY, String(passedN));
+      } else {
+        board.judge.show('bad', '', r.message);
+      }
+      // 통과한 단계는 기록을 다시 건드리지 않는다(서버에 이미 통과가 있으면 그것도 덮지 않는다)
+      if (!u.isPassed(key)) u.record(UNIT, key, !!r.pass, note, true);
+      paintStage();
+      if (pendingPassed) { pendingPassed = false; syncPassed(); }
+    }
+    function cancelGrade() {
+      if (!grading) return;
+      if (job) { job.cancel(); job = null; }
+      grading = false;
+      board.setBusy(false);
+      board.judge.clear();
+      paintStage();
+      if (pendingPassed) { pendingPassed = false; syncPassed(); }
+    }
+
+    goal.setAttribute('tabindex', '-1');
+    bNext.addEventListener('click', function () {
+      if (grading || !(passedN > cur && cur < n - 1)) return;
+      cur = Math.min(passedN, n - 1);
+      board.update({ pieces: stages[cur].pieces });
+      board.judge.clear();
+      paintStage();
+      // 누른 단추가 숨으므로 초점을 새 단계의 목표 글로 옮긴다
+      try { goal.focus(); } catch (e) {}
+    });
+    bPeek.addEventListener('click', function () { peeked = true; paintStage(); });
+
+    // 학습자를 고르면 그 사람의 기록을 읽어 온다 — 저장 표시와 기록 중 큰 쪽으로 다시 정한다
+    var pendingPassed = false;
+    function syncPassed() {
+      if (dead) return;
+      if (grading) { pendingPassed = true; return; }
+      var p = pickStage(Math.max(passedN, savedStage()), recordedMax(), n);
+      if (p.passed > passedN) {
+        passedN = p.passed;
+        if (passedN > cur) { cur = Math.min(passedN, n - 1); board.update({ pieces: stages[cur].pieces }); }
+        paintStage();
+      }
+    }
+    var offPassed = u.onPassed(syncPassed);
+
+    function pause() {
+      cancelGrade();
+      board.pause();
+      if (model) model.pause();
+    }
+    var unbind = bindHide(host, pause);
+    paintStage();
+    return {
+      pause: pause,
+      destroy: function () {
+        dead = true; unbind(); pause(); board.destroy(); if (model) model.destroy();
+        if (typeof offPassed === 'function') offPassed();
+      }
+    };
   }
 
   // ───────── 시작: sequence-builder.html 에서만 ─────────
@@ -1785,7 +2242,8 @@ var BTSeqDraw = (function () {
     else document.addEventListener('DOMContentLoaded', boot);
   }
 
-  return { ops: ops, DrawBoard: DrawBoard, initDrawBuilder: initDrawBuilder, initModeSwitch: initModeSwitch };
+  return { ops: ops, DrawBoard: DrawBoard, initDrawBuilder: initDrawBuilder, initModeSwitch: initModeSwitch,
+    basicDraw: basicDraw, equipDraw: equipDraw, walkinDraw: walkinDraw };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = BTSeqDraw; else window.BTSeqDraw = BTSeqDraw;

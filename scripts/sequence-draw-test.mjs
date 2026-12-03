@@ -279,5 +279,77 @@ t('3상 부하: 이미 그은 가로선 위에 놓으면 U · V · W 사이 선�
 r = wire(r.drawing, [1, 4], [5, 4]);
 t('3상 부하: U · V · W 사이로는 선을 다시 긋지 않음', !r.changed);
 
+// (거) 자유 형식 화면의 화면 없이 도는 부분 — 단계 정하기 · 저장 판 정리 · 시간으로 끊어 돌리기
+t('단계: 저장 표시와 기록 중 큰 쪽(저장 1 · 기록 2 → 통과 2, 지금 단계 3번째)', same(ops.pickStage(1, 2, 4), { passed: 2, cur: 2, done: false }));
+t('단계: 저장 3 · 기록 0 → 통과 3', ops.pickStage(3, 0, 4).passed === 3 && ops.pickStage(3, 0, 4).cur === 3);
+t('단계: 아무것도 없으면 첫 단계', same(ops.pickStage(0, 0, 4), { passed: 0, cur: 0, done: false }));
+t('단계: 모두 통과하면 마지막 단계에 머물고 done', same(ops.pickStage(4, 0, 4), { passed: 4, cur: 3, done: true }));
+t('단계: 깨진 값(글자 · 음수 · 단계 수보다 큼)은 바로잡음', ops.pickStage('x', undefined, 4).passed === 0 && ops.pickStage(-3, 1, 4).passed === 1 && ops.pickStage(9, 0, 4).passed === 4);
+{
+  const o = { devices: DEVS, pieces: ['SW1:a', 'load:GL1'], w: 8, h: 6, src: ['R', 'N'] };
+  const raw = JSON.stringify({ v: 1, w: 8, h: 6, src: ['R', 'N'], wires: ['1,0,2,0', '9,9,9,10'], dots: [], parts: [{ s: 'SW1:a', x: 3, y: 0, d: 'h' }, { s: 'SW1:b', x: 3, y: 2, d: 'h' }, { s: 'load:GL2', x: 1, y: 4, d: 'v' }, { s: 'load:GL1', x: 1, y: 3, d: 'v' }] });
+  const pb = ops.parseBoard(raw, o);
+  t('저장 판: 판 밖 선 · 이 단계에 없는 조각(SW1:b · GL2)을 버리고 나머지는 남김', same(pb.wires, ['1,0,2,0']) && same(pb.parts.map((x) => x.s), ['SW1:a', 'load:GL1']));
+  t('저장 판: 깨진 글자 · 없음은 빈 판(크기 · 전원은 단계 설정대로)', same(ops.parseBoard('{oops', o), emptyLike(o)) && same(ops.parseBoard(null, o), emptyLike(o)));
+  t('저장 판: 정리한 판을 다시 정리해도 같음', same(ops.parseBoard(JSON.stringify(pb), o), pb));
+}
+function emptyLike(o) { return ops.emptyDrawing(o.w, o.h, o.src); }
+
+// 시간으로 끊어 돌린 결과 = runTable 의 결과(엔진의 tableRunner · 청솔 3단계, 모범 판과 빈 판)
+{
+  const S = require('../sequence-engine.js');
+  const DATA = require('../sequence-data.js');
+  const cs = DATA.walkin.find((w) => w.id === 'cs');
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  let inputs = [], loads = [];
+  cs.stages.forEach((st) => { inputs = inputs.concat(st.inputs); loads = loads.concat(st.loads); });
+  const task3 = { devices: cs.devices, env: cs.env, inputs, loads, explain: cs.stages[2].explain, expect: cs.stages[2].expect };
+  const bad = { feed: ['NFB:a'], rungs: [] };
+  // 가짜 시계: 부를 때마다 10ms 가 지난다. 숨 돌릴 자리는 줄 세워 놓고 한꺼번에 비운다
+  function drive(layout, budget) {
+    let clock = 0, waits = 0, got = null, prog = [];
+    const queue = [];
+    const task = clone(task3); task.devices = cs.devices; task.explain = task3.explain; task.expect = task3.expect;
+    ops.sliceRun(S.tableRunner(task, layout), {
+      total: 1 << inputs.length, budget, now: () => (clock += 10), wait: (fn) => { waits++; queue.push(fn); },
+      onProgress: (f) => prog.push(f), onDone: (r) => { got = r; }
+    });
+    while (queue.length) queue.shift()();
+    return { got, waits, prog };
+  }
+  const okRun = drive(cs.layout, 40), want = S.runTable(task3, cs.layout);
+  t('끊어 돌리기: 모범 판 결과가 runTable 과 같다(통과)', okRun.got && okRun.got.pass === true && same(okRun.got, want));
+  t('끊어 돌리기: 한 번에 다 돌지 않고 여러 번 숨을 돌린다', okRun.waits > 20);
+  t('끊어 돌리기: 진행은 0~1 사이로 늘기만 하고 끝에 1', okRun.prog.every((f, i) => f >= 0 && f <= 1 && (i === 0 || f >= okRun.prog[i - 1])) && okRun.prog[okRun.prog.length - 1] === 1);
+  const badRun = drive(bad, 40), badWant = S.runTable(task3, bad);
+  t('끊어 돌리기: 어긋난 판은 같은 자리에서 멈추고 같은 문장', badRun.got && badRun.got.pass === false && badRun.got.at === badWant.at && badRun.got.message === badWant.message && same(badRun.got.v, badWant.v));
+  t('끊어 돌리기: 예산을 크게 잡으면 숨 돌림이 줄어도 결과는 같다', same(drive(cs.layout, 4000).got, okRun.got) && drive(cs.layout, 4000).waits < okRun.waits);
+  // 멈추기
+  let calls = 0, fin = 0; const q = [];
+  const job = ops.sliceRun({ step: () => { calls++; return null; } }, { total: 100, budget: 5, now: () => (calls * 10), wait: (fn) => q.push(fn), onDone: () => fin++ });
+  q.shift()();
+  const afterFirst = calls;
+  job.cancel();
+  while (q.length) q.shift()();
+  t('끊어 돌리기: cancel 하면 더 돌지 않고 끝 알림도 없다', calls === afterFirst && fin === 0);
+}
+
+// 그림 계산 · 그림 자료 파일이 있으면 맞물려 본다(없으면 건너뜀)
+try {
+  const DDATA = require('../sequence-draw-data.js');
+  const N2 = require('../sequence-net.js');
+  if (!DDATA || typeof N2.tableRunner !== 'function') throw new Error('아직 없음');
+  const wk = DDATA.walkin('ds');
+  const st4 = wk.stages[wk.stages.length - 1];
+  const dr = wk.model;
+  let clock2 = 0; const q2 = []; let got2 = null;
+  ops.sliceRun(N2.tableRunner(st4.task, dr), { total: 1 << st4.task.inputs.length, now: () => (clock2 += 7), wait: (fn) => q2.push(fn), onDone: (r) => { got2 = r; } });
+  while (q2.length) q2.shift()();
+  t('맞물림: 동신 ④ 모범 그림을 끊어 돌린 결과가 runTable 과 같다(통과)', got2 && got2.pass === true && same(got2, N2.runTable(st4.task, dr)));
+  t('맞물림: 단계마다 그림 자료의 부품 상자 · 조작이 있고 자료 꼴이 맞다', wk.stages.length === 4 && wk.stages.every((s) => Array.isArray(s.pieces) && Array.isArray(s.controls) && s.task) && ops.clean(wk.model, { devices: wk.devices, w: wk.w, h: wk.h, src: wk.src }).parts.length === wk.model.parts.length);
+} catch (e) {
+  console.log('건너뜀 그림 자료 맞물림(' + (e && e.message) + ')');
+}
+
 console.log('통과 ' + pass + ' / 전체 ' + total);
 if (pass !== total) process.exit(1);

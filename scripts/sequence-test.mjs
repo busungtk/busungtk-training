@@ -1,5 +1,6 @@
 // 시퀀스 회로 엔진·자료 시험. 실행: node scripts/sequence-test.mjs
-// 모범 답과 틀린 답은 이 파일에만 둔다(scripts/ 는 배포에서 빠진다).
+// 틀린 답은 이 파일에만 둔다(scripts/ 는 배포에서 빠진다). 기초 과제 모범 답은 화면의 「답 · 해설 보기」에도 쓰므로
+// sequence-data.js 의 answer 에도 있다 — 아래 GOOD 과 같아야 한다(2026-12-04).
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const S = require('../sequence-engine.js');
@@ -35,6 +36,13 @@ const GOOD = {
 };
 for (const id of Object.keys(GOOD)) {
   t('모범 답 통과: ' + id, S.runChecks(M[id], GOOD[id]).pass === true);
+}
+// (나-2) 화면에 보이는 답 · 해설
+for (const m of D.missions) {
+  const a = m.answer || {};
+  const sameAns = Object.keys(a).length === Object.keys(GOOD[m.id]).length && Object.keys(a).every(k => a[k] === GOOD[m.id][k]);
+  t('답 · 해설: ' + m.id + ' answer 가 모범 답과 같고 통과', sameAns && S.runChecks(m, a).pass === true);
+  t('답 · 해설: ' + m.id + ' explain 이 글 2줄 이상', Array.isArray(m.explain) && m.explain.length >= 2 && m.explain.every(s => typeof s === 'string' && s.trim().length > 0));
 }
 
 // (다) 빈 배치

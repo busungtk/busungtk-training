@@ -1,13 +1,14 @@
 /* 시퀀스 회로 실습 — 자유 형식(그리기) 자료 (sequence-draw-data.js)
  * 기초 과제 · 보온배식대 · 워크인 냉동 시퀀스를 점 · 선 · 부품으로 그려서 푸는 판에 넘길 자료를 만든다. 화면을 모른다.
  * 브라우저에서는 전역 BTSeqDrawData, node 에서는 module.exports. 파일을 읽는 순간에는 아무것도 만지지 않고,
- * 불릴 때 BTSeqData(sequence-data.js) · BTSeqNet(sequence-net.js)을 읽는다.
+ * 불릴 때 BTSeqData(sequence-data.js) · BTSeqNet(sequence-net.js) · BTSeq(sequence-engine.js, 기초 과제 답 그림)를 읽는다.
  * 정본: docs/sequence-circuit-spec.md 13 · 15.5 ~ 15.7 */
 (function () {
   'use strict';
 
   function seqData() { return (typeof module !== 'undefined' && module.exports) ? require('./sequence-data.js') : window.BTSeqData; }
   function seqNet() { return (typeof module !== 'undefined' && module.exports) ? require('./sequence-net.js') : window.BTSeqNet; }
+  function seqEngine() { return (typeof module !== 'undefined' && module.exports) ? require('./sequence-engine.js') : window.BTSeq; }
 
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
@@ -67,7 +68,9 @@
     return {
       src: ['R', 'N'], w: 12, h: 10, devices: devices, env: env, envLabels: envLabels,
       pieces: pieces(devices, contacts, loads), controls: (m.controls || []).slice(),
-      task: { devices: devices, env: env, envLabels: envLabels, checks: m.checks }
+      task: { devices: devices, env: env, envLabels: envLabels, checks: m.checks },
+      // 답 · 해설 보기에 쓰는 모범 그림(빈칸 넣기 모범 배치를 그림으로 옮긴 것)
+      model: m.answer ? seqNet().fromLayout(seqEngine().missionLayout(m, m.answer), { gap: 2 }) : null
     };
   }
 

@@ -827,8 +827,10 @@
   // ---------- 사다리 판 → 그림 ----------
   // 단자 R(0,0) · N(0,1), 공통 접점은 맨 위 가로줄, 줄은 아래로 한 줄씩(나란히 접점이 있으면 두 줄),
   // 부하는 줄 끝에 세로로 나란히, 오른쪽에 N 선. opts.src 가 있으면 그 단자 가운데 R · N 의 줄을 쓴다(없으면 ['R','N']).
+  // opts.gap: 칸 간격(기본 1 = 부품을 붙여 그림). 2 면 부품 사이 · 줄 사이를 한 칸씩 띄워 이름 글자가 안 겹친다(기초 과제 답 그림)
   function fromLayout(layout, opts) {
     var src = opts && Array.isArray(opts.src) ? opts.src.slice() : ['R', 'N'];
+    var g = opts && opts.gap >= 2 ? Math.min(4, Math.floor(opts.gap)) : 1;
     var rR = Math.max(0, src.indexOf('R')), rN = Math.max(0, src.indexOf('N'));
     var feed = layout.feed || [];
     var xr = feed.length + 1;
@@ -837,8 +839,9 @@
     function line(x1, y1, x2, y2) { wires.push([x1, y1, x2, y2]); }
     line(0, rR, 1, rR);
     feed.forEach(function (c, i) { parts.push({ s: c, x: 1 + i, y: rR, d: 'h' }); });
+    // 위 · 아래는 띄우지 않는다(띄우면 기초 과제 판 12 × 10 에 안 들어가는 답 그림이 생긴다)
     var y = Math.max(rR, rN) + 1;
-    var maxXe = xr;
+    var maxXe = xr, lastRow = y - 1, lastRungY = y - 1;
     var rungs = [];
     layout.rungs.forEach(function (rg) {
       var nl = rg.loads.length;
@@ -848,30 +851,34 @@
       rg.slots.forEach(function (s) {
         if (s.c) {
           parts.push({ s: s.c, x: xi, y: y, d: 'h' });
+          if (g > 1) line(xi + 1, y, xi + g, y);
           if (s.p) {
-            parts.push({ s: s.p, x: xi, y: y + 1, d: 'h' });
-            line(xi, y, xi, y + 1);
-            line(xi + 1, y, xi + 1, y + 1);
+            parts.push({ s: s.p, x: xi, y: y + g, d: 'h' });
+            line(xi, y, xi, y + g);
+            line(xi + 1, y, xi + 1, y + g);
           }
-        } else line(xi, y, xi + 1, y);
-        xi += 1;
+        } else line(xi, y, xi + g, y);
+        xi += g;
       });
       rungs.push({ y: y, xe: xi, loads: rg.loads });
       maxXe = Math.max(maxXe, xi);
-      y += height;
+      lastRungY = y;
+      lastRow = y + (height - 1) * g;
+      y += height * g;
     });
-    var hb = y;
-    var xn = maxXe + 2;
-    line(xr, rR, xr, hb - 1);
+    var hb = lastRow + 1;
+    var xn = maxXe + 1 + g;
+    // 띄운 그림은 왼쪽 전원선을 마지막 줄의 첫 칸에서 끝낸다(나란히 접점 · 부하 줄로 내려가는 선은 각자 그린다 — 끝이 뜬 선이 안 남게)
+    line(xr, rR, xr, g > 1 ? lastRungY : lastRow);
     line(0, rN, 0, hb);
     line(0, hb, xn, hb);
     line(xn, Math.max(rR, rN) + 1, xn, hb);
     rungs.forEach(function (rg) {
       var nl = rg.loads.length;
-      if (nl > 1) line(rg.xe, rg.y, rg.xe, rg.y + nl - 1);
+      if (nl > 1) line(rg.xe, rg.y, rg.xe, rg.y + (nl - 1) * g);
       rg.loads.forEach(function (id, k) {
-        parts.push({ s: 'load:' + id, x: rg.xe, y: rg.y + k, d: 'h' });
-        line(rg.xe + 1, rg.y + k, xn, rg.y + k);
+        parts.push({ s: 'load:' + id, x: rg.xe, y: rg.y + k * g, d: 'h' });
+        line(rg.xe + 1, rg.y + k * g, xn, rg.y + k * g);
       });
     });
     var ws = {};

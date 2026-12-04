@@ -1,5 +1,5 @@
 // 시퀀스 회로 실습 — 그리기 판 계산 시험. 실행: node scripts/sequence-net-test.mjs
-// 모범 답과 틀린 답은 이 파일에만 둔다(scripts/ 는 배포에서 빠진다).
+// 틀린 답은 이 파일에만 둔다(scripts/ 는 배포에서 빠진다). 기초 과제 모범 답은 sequence-data.js 의 answer 에도 있다(답 · 해설 보기).
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const S = require('../sequence-engine.js');
@@ -849,6 +849,13 @@ for (const m of D.missions) {
     bs.task.checks === m.checks && same(bs.controls, m.controls));
   const dr = N.fromLayout(S.missionLayout(m, GOOD[m.id]));
   t('basic(' + m.id + '): 모범 그림이 runChecks 통과', N.runChecks(bs.task, dr).pass === true);
+  t('basic(' + m.id + '): 답 · 해설용 model 이 runChecks 통과', !!bs.model && N.runChecks(bs.task, bs.model).pass === true);
+  // 학습자가 답 그림을 칸 그대로 자기 판(12 × 10)에 옮겨 그려도 잘리는 것 없이 통과해야 한다(2026-12-04 검수: m5 가 9 × 12 로 넘쳤음)
+  if (bs.model) {
+    const onBoard = N.clean(bs.model, { devices: bs.devices, pieces: bs.pieces.map(p => p.s), w: bs.w, h: bs.h, src: bs.src });
+    t('basic(' + m.id + '): 답 그림이 학습자 판 ' + bs.w + ' × ' + bs.h + ' 에 그대로 들어가고 통과', bs.model.w <= bs.w && bs.model.h <= bs.h &&
+      onBoard.parts.length === bs.model.parts.length && onBoard.wires.length === bs.model.wires.length && N.runChecks(bs.task, onBoard).pass === true);
+  }
 }
 {
   const eq = DD.equip(bm);

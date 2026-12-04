@@ -17,7 +17,7 @@
 | `sequence-build.js` | 자유 판(부품을 놓아 회로를 만드는 판)·설비 직접 만들기·회로 빌더. `window.BTSeqBuild` (9~11절) |
 | `sequence-builder.html` | 회로 빌더 화면 틀(11절) |
 | `sequence.css` | 두 화면이 같이 쓰는 `sq-` 모양. `sequence.html` 의 `<style>` 에 있던 `sq-` 규칙을 그대로 옮긴다(복사하지 않는다) |
-| `scripts/sequence-test.mjs` | node 시험. 모범 답과 틀린 답은 여기에만 둔다(`scripts/` 는 배포에서 빠진다) |
+| `scripts/sequence-test.mjs` | node 시험. 틀린 답은 여기에만 둔다(`scripts/` 는 배포에서 빠진다). 기초 과제 모범 답은 화면의 「답 · 해설 보기」에 쓰므로 `missions[i].answer` 에도 있고, 시험의 `GOOD` 과 같아야 한다(4절) |
 
 빌드 없음. 모듈 문법(`import`/`export`)을 쓰지 않는다(시험 파일만 `.mjs`). 두 자료 파일은 맨 끝에 아래 꼴로 내보낸다.
 
@@ -142,9 +142,13 @@ BTSeq.runLayoutChecks(task, layout)      // task = { devices, env, checks } → 
   rungs: [ { slots: 2, loads: ['R'], allow: null, allowMsg: null, preset: null } ],
   tray: ['START:a', 'STOP:b', 'R:a', 'R:b'],       // 부품 상자. 같은 접점을 여러 번 넣을 수 있다
   controls: ['START', 'STOP'],                     // 전원을 넣은 뒤 직접 눌러 볼 것
-  checks: [ { do: [ … ], expect: { L1: true }, fail: '…' } ]
+  checks: [ { do: [ … ], expect: { L1: true }, fail: '…' } ],
+  answer: { '0.0': 'STOP:b', '0.1': 'START:a', '0.1p': 'R:a', '1.0': 'R:a' },  // 모범 배치 한 가지(답 · 해설 보기)
+  explain: ['…', '…']                              // 해설. 어디에 무엇을 넣나 → 왜 그렇게 움직이나 → 흔히 틀리는 것
 }
 ```
+
+- `answer` · `explain` (2026-12-04 사장님 「모르겠으면 봐야지. 해설지랑」): 막힌 사람이 언제든 「답 · 해설 보기」로 연다. 통과 여부와 상관없이 열리고, 열어 봐도 기록은 바뀌지 않는다. `answer` 는 시험의 `GOOD` 과 같아야 하고 `runChecks` 를 통과해야 한다. 해설은 「줄」 대신 「{부하} 앞에」로 써서 빈칸 넣기 · 자유 형식이 같이 쓴다.
 
 - `rungs[i].slots` = 직렬 칸 수. 모든 칸에 나란히 칸(`p`)을 하나씩 붙일 수 있다.
 - `rungs[i].allow` = 그 줄에 넣을 수 있는 접점 목록(없으면 tray 전부). `allowMsg` = 못 넣을 때 보여 줄 문장.
@@ -364,6 +368,7 @@ BTSeq.runLayoutChecks(task, layout)      // task = { devices, env, checks } → 
 - 「채점」: `BTSeq.runChecks`. 통과면 초록 상자에 「통과」와 `learn` 문장, 아니면 `message`.
 - 「비우기」: 그 과제의 배치를 지운다.
 - 배치는 과제마다 `localStorage` 키 `bt-seq-board-<과제id>` 에 둔다.
+- 「답 · 해설 보기」(판정 문장 아래): 누르면 펼쳐져 `answer` 를 같은 회로판 그림(고칠 수 없음)으로, 그 아래 `explain` 을 번호 목록으로 보인다. 다시 누르면 접는다. 과제를 바꾸면 접힌다. 접어 두는 것은 먼저 스스로 해 보라는 뜻이지 막는 것이 아니다.
 - 기록: 채점할 때마다 학습자가 골라져 있으면(`BTTrack.getWho()`) `BTTrack.update(이름, fn)` 으로 `l.quiz['seq:basic#' + 과제id]` 를 `{ ok, tries(+1), last(ISO 시각), unit: 'seq:basic' }` 로 적는다. 학습자가 없으면 저장하지 않고 「학습자를 고르면 기록이 남습니다.」를 보여 준다. 화면을 열 때 `BTTrack.fetchLearn(이름)` 으로 통과한 과제를 읽어 체크한다. **`tracker.js` 는 고치지 않는다**(learn 에 새 칸을 만들면 `norm()` 이 지운다 — 그래서 quiz 칸을 쓴다).
 
 ### 절 3 `#equip` 우리 설비 회로
@@ -962,6 +967,7 @@ BTSeqNet.clean(drawing, task)                     // 저장값 정리
 - 기초 과제: 부품 = 그 과제의 `tray` + `preset` 에 박힌 접점 + 부하. `allow`(줄마다 넣을 수 있는 접점)는 보지 않는다(그리기에는 줄이 없다). 채점 = 그 과제의 `checks` 를 `BTSeqNet.runChecks` 로. 처음 판은 비어 있다.
 - 보온배식대: 부품 = `build.contacts` · `build.loads`. 누전차단기는 지금 자료대로 한 극 조각(실물 극 수는 기록에 없어 바꾸지 않는다). 채점 = `build.checks`.
 - 과제 8개 · 보온배식대 모두 「채점과 따로 잰 진리표」 대신 모범 그림 통과 · 틀린 그림 문장으로 시험한다(판의 가짓수가 너무 많다).
+- 기초 과제 「답 · 해설 보기」: 빈칸 넣기와 같은 단추 · 같은 해설. 답 그림 = `BTSeqDrawData.basic(m).model` = `fromLayout(missionLayout(m, m.answer), { gap: 2 })` — 부품 사이 · 줄 사이를 한 칸씩 띄워 이름 글자가 안 겹치게 한다(`gap` 을 안 주면 예전과 같은 붙인 그림). 고칠 수 없는 판이고 전원을 넣어 켜 볼 수 있다. 열 때 만들고 접거나 과제를 바꾸면 치운다.
 
 ### 15.7 워크인 자유 형식 (①~③ + ④ 주회로)
 

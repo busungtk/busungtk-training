@@ -1914,8 +1914,38 @@ var BTSeqDraw = (function () {
     var goal = h('p', 'sq-goal', main);
     var boardHost = h('div', null, main);
     var note = h('p', 'sq-note', main);
+    // 답 · 해설: 막히면 언제든 연다(과제를 바꾸면 접는다). 모범 그림은 열 때 만들고 닫으면 치운다
+    var ans = h('div', 'sq-answer', main);
+    var bAns = h('button', 'b-btn', ans, '답 · 해설 보기'); bAns.type = 'button';
+    var ansBody = h('div', 'sq-answer-body', ans);
+    ansBody.id = 'sq-basic-draw-answer';
+    bAns.setAttribute('aria-controls', ansBody.id);
+    var model = null;
 
     function recKey(m) { return UNIT + '#' + m.id + '-draw'; }
+    function closeModel() { if (model) { model.pause(); model.destroy(); model = null; } }
+    function setAnswerOpen(open) {
+      closeModel();
+      ansBody.textContent = '';
+      ansBody.hidden = !open;
+      bAns.textContent = open ? '답 · 해설 접기' : '답 · 해설 보기';
+      bAns.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (!open || !cfg || !cfg.model) return;
+      var m = missions[cur];
+      h('h4', null, ansBody, '답');
+      h('p', 'sq-note', ansBody, '여기 보인 답은 한 가지 예입니다. 똑같이 움직이면 다르게 그려도 통과합니다. 고칠 수는 없고, 전원을 넣어 켜 볼 수 있습니다.');
+      model = DrawBoard({
+        host: h('div', null, ansBody), readOnly: true, devices: cfg.devices, env: cfg.env, envLabels: cfg.envLabels,
+        src: cfg.model.src || cfg.src, w: cfg.model.w || cfg.w, h: cfg.model.h || cfg.h,
+        board: cfg.model, controls: cfg.controls || []
+      });
+      if (m.explain && m.explain.length) {
+        h('h4', null, ansBody, '해설');
+        var ol = h('ol', 'sq-read', ansBody);
+        m.explain.forEach(function (t) { h('li', null, ol, t); });
+      }
+    }
+    bAns.addEventListener('click', function () { setAnswerOpen(ansBody.hidden); });
     function renderList() {
       var a = document.activeElement;
       var fi = (a && ul.contains(a)) ? Array.prototype.indexOf.call(ul.querySelectorAll('button'), a) : -1;
@@ -1951,6 +1981,8 @@ var BTSeqDraw = (function () {
         onUpdate: function (self) { save(self.getDrawing()); },
         onGrade: grade
       });
+      ans.hidden = !cfg.model;
+      setAnswerOpen(false);
       renderList();
     }
     function grade(self) {
@@ -1958,17 +1990,17 @@ var BTSeqDraw = (function () {
       try { r = NET().runChecks(cfg.task, self.getCleanDrawing()); } catch (e) { self.judge.show('warn', '', ERR_TEXT); return; }
       if (r.pass) self.judge.show('ok', '통과', m.learn);
       else self.judge.show('bad', '', r.message);
-      // 기초 과제는 채점할 때마다 남긴다(빈칸 넣기 판과 같다). 모범 그림은 사이트 자료에 없어 보이지 않는다
+      // 기초 과제는 채점할 때마다 남긴다(빈칸 넣기 판과 같다)
       u.record(UNIT, recKey(m), !!r.pass, note);
       renderList();
     }
-    function pause() { if (board) board.pause(); }
+    function pause() { if (board) board.pause(); if (model) model.pause(); }
     var unbind = bindHide(host, pause);
     var offPassed = u.onPassed(function () { if (!dead) renderList(); });
     load(0);
     return {
       pause: pause,
-      destroy: function () { dead = true; unbind(); stopBoard(); if (typeof offPassed === 'function') offPassed(); }
+      destroy: function () { dead = true; unbind(); stopBoard(); closeModel(); if (typeof offPassed === 'function') offPassed(); }
     };
   }
 

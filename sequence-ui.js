@@ -852,9 +852,38 @@
     var ctrlEl = h('div', 'sq-ctrls', main); ctrlEl.hidden = true;
     ctrlEl.setAttribute('aria-label', '조작 단추');
     var judge = makeJudge(main);
+    // 답 · 해설: 막히면 언제든 연다(과제를 바꾸면 접는다)
+    var ans = h('div', 'sq-answer', main);
+    var bAns = h('button', 'b-btn', ans, '답 · 해설 보기'); bAns.type = 'button';
+    var ansBody = h('div', 'sq-answer-body', ans);
+    ansBody.id = 'sq-basic-answer';
+    bAns.setAttribute('aria-controls', ansBody.id);
     main.appendChild(note);
 
     function mission() { return missions[cur]; }
+    function renderAnswer() {
+      var m = mission();
+      ansBody.textContent = '';
+      ans.hidden = !m.answer;
+      if (!m.answer) return;
+      h('h4', null, ansBody, '답');
+      h('p', 'sq-note', ansBody, '여기 보인 답은 한 가지 예입니다. 똑같이 움직이면 다르게 넣어도 통과합니다.');
+      var bw = h('div', 'sq-boardwrap', ansBody);
+      var s2 = el('svg', { 'class': 'sq-svg' }, bw);
+      drawLadder(s2, E.missionLayout(m, m.answer), m.devices, null, {});
+      s2.setAttribute('aria-label', '답 회로판');
+      if (m.explain && m.explain.length) {
+        h('h4', null, ansBody, '해설');
+        var ol = h('ol', 'sq-read', ansBody);
+        m.explain.forEach(function (t) { h('li', null, ol, t); });
+      }
+    }
+    function setAnswerOpen(open) {
+      ansBody.hidden = !open;
+      bAns.textContent = open ? '답 · 해설 접기' : '답 · 해설 보기';
+      bAns.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    bAns.addEventListener('click', function () { setAnswerOpen(ansBody.hidden); });
     function storeKey() { return 'bt-seq-board-' + mission().id; }
     function save() { try { localStorage.setItem(storeKey(), JSON.stringify(placement)); } catch (e) {} }
     function lockedMap(m) {
@@ -966,6 +995,8 @@
       renderTray();
       setMode('edit');
       drawEdit(null);
+      renderAnswer();
+      setAnswerOpen(false);
     }
 
     function onSlot(ri, si, which, e) {

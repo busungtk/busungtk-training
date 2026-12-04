@@ -143,6 +143,11 @@
 .sq-fold { border: 1px dashed var(--muted); border-radius: var(--radius-box); background: #fff; padding: 14px 16px; margin: 24px 0 0; max-width: 760px; }
 .sq-fold p { margin: 0 0 10px; }
 
+/* 기초 과제 답 · 해설 */
+.sq-answer { margin: 18px 0 0; }
+.sq-answer-body { border: 1px dashed var(--muted); border-radius: var(--radius-box); background: #fff; padding: 4px 16px 12px; margin: 12px 0 0; }
+.sq-answer-body h4 { margin: 12px 0 6px; }
+
 /* 이름 붙여 저장 */
 .sq-saverow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0 6px; }
 .sq-saverow input { font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; color: var(--ink); min-width: 14em; max-width: 100%; transition: border-color .15s; }

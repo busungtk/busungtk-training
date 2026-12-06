@@ -44,6 +44,16 @@
     return dir === 'h' ? [x, y + k, x + 1, y + k] : [x + k, y, x + k, y + 1];
   }
 
+  // 전원 단자 자리. 그림 꼴 v 2 이고 src 가 ['R','N'] 이면 R 왼쪽 위 · N 오른쪽 위, 그 밖은 src 순서대로 왼쪽 세로 (0, i)
+  function termPoints(d) {
+    d = d && typeof d === 'object' ? d : {};
+    var src = Array.isArray(d.src) ? d.src : ['R', 'N'];
+    if (d.v === 2 && src.length === 2 && src[0] === 'R' && src[1] === 'N') {
+      return [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: (isInt(d.w) ? d.w : 1) - 1, y: 0 }];
+    }
+    return src.map(function (name, i) { return { name: name, x: 0, y: i }; });
+  }
+
   // ---------- 컴파일: 그림 자료 → 계산용 구조 ----------
   function compile(drawing, devices) {
     drawing = drawing && typeof drawing === 'object' ? drawing : {};
@@ -63,10 +73,9 @@
       wires.push([idx(x1, y1), idx(x2, y2), y1 !== y2, x1 + ',' + y1 + ',' + x2 + ',' + y2]);
     });
 
-    var src = Array.isArray(drawing.src) ? drawing.src : ['R', 'N'];
     var terms = [];
-    src.forEach(function (name, i) {
-      if (typeof name === 'string' && inb(0, i)) terms.push({ name: name, idx: idx(0, i) });
+    termPoints(drawing).forEach(function (t) {
+      if (typeof t.name === 'string' && inb(t.x, t.y)) terms.push({ name: t.name, idx: idx(t.x, t.y) });
     });
 
     var parts = [];
@@ -359,6 +368,17 @@
     Object.keys(termsAt).forEach(function (r) {
       if (!rawShort && termsAt[r].length >= 2) rawShort = copyArr(termsAt[r]);
     });
+    var reach = {};
+    comp.parts.forEach(function (cp) {
+      if (!cp.ok) return;
+      var pts = cp.pc.t === 'l' ? [cp.cells[0][0], cp.cells[0][1]] : (cp.pc.t === 'l3' ? cp.pts : null);
+      if (!pts) return;
+      var names = [];
+      pts.forEach(function (pt) {
+        (termsAt[find(pt)] || []).forEach(function (nm) { if (names.indexOf(nm) === -1) names.push(nm); });
+      });
+      reach[cp.dev] = names;
+    });
     var short = state.shorted ? copyArr(state.shorted) : rawShort;
     var termOf = function (pt) {
       var t = termsAt[find(pt)];
@@ -445,7 +465,7 @@
     return {
       state: state, flow: flow, on: on, powered: powered, active: active,
       short: short, rawShort: rawShort, over: over, phaseLoss: phaseLoss, rotate: rotate, series: series, phases: phases,
-      points: points, closed: closed, timers: timers, unstable: false, volts: volts
+      points: points, closed: closed, timers: timers, unstable: false, volts: volts, reach: reach
     };
   }
 
@@ -604,6 +624,12 @@
       var ids = Object.keys(ck.expect);
       for (var e = 0; e < ids.length; e++) {
         if ((r.on[ids[e]] === true) !== ck.expect[ids[e]]) {
+          return { pass: false, failedIndex: i, message: ck.fail || Eng.DEFAULT_FAIL, unstable: false };
+        }
+      }
+      var iso = Array.isArray(ck.isolate) ? ck.isolate : [];
+      for (e = 0; e < iso.length; e++) {
+        if (r.reach && r.reach[iso[e]] && r.reach[iso[e]].length) {
           return { pass: false, failedIndex: i, message: ck.fail || Eng.DEFAULT_FAIL, unstable: false };
         }
       }
@@ -794,6 +820,13 @@
             return { pass: false, message: it.message || Eng.DEFAULT_FAIL, unstable: false, at: totalStates + a, after: a, v: {} };
           }
         }
+        // isolate: 그 부하의 끝이 어느 단자에도 닿지 않아야 한다(흐름 계산 없이 닿은 단자만 본다)
+        var iso = Array.isArray(it.isolate) ? it.isolate : [];
+        for (e = 0; e < iso.length; e++) {
+          if (r.reach && r.reach[iso[e]] && r.reach[iso[e]].length) {
+            return { pass: false, message: it.message || Eng.DEFAULT_FAIL, unstable: false, at: totalStates + a, after: a, v: {} };
+          }
+        }
         // noPhase: 그 3상 부하에 R · S · T 가운데 어느 상도 닿지 않아야 한다(한 상만 끊겨 꺼진 것은 통과가 아니다)
         var np = Array.isArray(it.noPhase) ? it.noPhase : [];
         for (e = 0; e < np.length; e++) {
@@ -828,7 +861,81 @@
   // 단자 R(0,0) · N(0,1), 공통 접점은 맨 위 가로줄, 줄은 아래로 한 줄씩(나란히 접점이 있으면 두 줄),
   // 부하는 줄 끝에 세로로 나란히, 오른쪽에 N 선. opts.src 가 있으면 그 단자 가운데 R · N 의 줄을 쓴다(없으면 ['R','N']).
   // opts.gap: 칸 간격(기본 1 = 부품을 붙여 그림). 2 면 부품 사이 · 줄 사이를 한 칸씩 띄워 이름 글자가 안 겹친다(기초 과제 답 그림)
+  // 선 조각 목록([x1,y1,x2,y2], 한 칸보다 길 수 있다)을 이웃 점 한 칸짜리 키로 풀고, 부품이 앉은 칸은 뺀다
+  function wireKeys(lines, parts) {
+    var ws = {};
+    var order = [];
+    function add(key) { if (!ws[key]) { ws[key] = true; order.push(key); } }
+    lines.forEach(function (a) {
+      var x1 = a[0], y1 = a[1], x2 = a[2], y2 = a[3], q;
+      if (x1 === x2) for (q = Math.min(y1, y2); q < Math.max(y1, y2); q++) add(x1 + ',' + q + ',' + x1 + ',' + (q + 1));
+      else for (q = Math.min(x1, x2); q < Math.max(x1, x2); q++) add(q + ',' + y1 + ',' + (q + 1) + ',' + y1);
+    });
+    parts.forEach(function (p) {
+      ws[p.d === 'v' ? p.x + ',' + p.y + ',' + p.x + ',' + (p.y + 1) : p.x + ',' + p.y + ',' + (p.x + 1) + ',' + p.y] = false;
+    });
+    return order.filter(function (k) { return ws[k]; });
+  }
+
+  // 단상(R · N) 새 모양: R 왼쪽 위 (0,0) · N 오른쪽 위 (W-1,0). 공통 접점(layout.feed)은 왼쪽 세로줄, opts.feedN 은 오른쪽 세로줄.
+  // 줄은 첫 칸이 왼쪽 세로줄 바로 옆에서 시작하고, 부하는 줄 끝, 그 오른쪽 선이 오른쪽 세로줄로 간다. 바닥을 도는 N 선은 없다.
+  // opts.w · opts.h 는 판 크기(줄 끝 부하 오른쪽에 선 한 칸 이상 자리가 없거나 마지막 행이 안 들어가면 계산한 크기를 쓴다)
+  function fromLayoutRN(layout, opts) {
+    var g = opts && opts.gap >= 2 ? Math.min(4, Math.floor(opts.gap)) : 1;
+    var feed = layout.feed || [];
+    var feedN = opts && Array.isArray(opts.feedN) ? opts.feedN : [];
+    var parts = [];
+    var lines = [];
+    function line(x1, y1, x2, y2) { lines.push([x1, y1, x2, y2]); }
+    feed.forEach(function (c, i) { parts.push({ s: c, x: 0, y: i, d: 'v' }); });
+    var y = Math.max(feed.length, feedN.length) + 1;
+    var maxXe = 0, lastRow = y - 1, lastRungY = y - 1, lastLoadRow = 0;
+    var rungs = [];
+    layout.rungs.forEach(function (rg) {
+      var nl = rg.loads.length;
+      var hasP = rg.slots.some(function (s) { return s.c && s.p; });
+      var height = Math.max(nl, hasP ? 2 : 1, 1);
+      var xi = 0;
+      rg.slots.forEach(function (s) {
+        if (s.c) {
+          parts.push({ s: s.c, x: xi, y: y, d: 'h' });
+          if (g > 1) line(xi + 1, y, xi + g, y);
+          if (s.p) {
+            parts.push({ s: s.p, x: xi, y: y + g, d: 'h' });
+            line(xi, y, xi, y + g);
+            line(xi + 1, y, xi + 1, y + g);
+          }
+        } else line(xi, y, xi + g, y);
+        xi += g;
+      });
+      rungs.push({ y: y, xe: xi, loads: rg.loads });
+      maxXe = Math.max(maxXe, xi);
+      lastRungY = y;
+      lastRow = y + (height - 1) * g;
+      if (nl) lastLoadRow = Math.max(lastLoadRow, y + (nl - 1) * g);
+      y += height * g;
+    });
+    var wMin = maxXe + 2 + g;
+    var W = opts && isInt(opts.w) && opts.w - 1 >= maxXe + 2 ? opts.w : wMin;
+    var H = opts && isInt(opts.h) && opts.h >= lastRow + 1 ? opts.h : lastRow + 1;
+    var xn = W - 1;
+    line(0, feed.length, 0, lastRungY);   // 마지막 줄 높이까지만(그 아래 부하 줄은 줄 끝에서 갈라지므로 왼쪽 세로선이 더 내려가면 끝이 뜬다)
+    if (lastLoadRow > feedN.length) line(xn, feedN.length, xn, lastLoadRow);
+    feedN.forEach(function (c, i) { parts.push({ s: c, x: xn, y: i, d: 'v' }); });
+    rungs.forEach(function (rg) {
+      var nl = rg.loads.length;
+      if (nl > 1) line(rg.xe, rg.y, rg.xe, rg.y + (nl - 1) * g);
+      rg.loads.forEach(function (id, k) {
+        parts.push({ s: 'load:' + id, x: rg.xe, y: rg.y + k * g, d: 'h' });
+        line(rg.xe + 1, rg.y + k * g, xn, rg.y + k * g);
+      });
+    });
+    return { v: 2, w: W, h: H, src: ['R', 'N'], wires: wireKeys(lines, parts), parts: parts };
+  }
+
   function fromLayout(layout, opts) {
+    var s0 = opts && Array.isArray(opts.src) ? opts.src : ['R', 'N'];
+    if (s0.length === 2 && s0[0] === 'R' && s0[1] === 'N') return fromLayoutRN(layout, opts);
     var src = opts && Array.isArray(opts.src) ? opts.src.slice() : ['R', 'N'];
     var g = opts && opts.gap >= 2 ? Math.min(4, Math.floor(opts.gap)) : 1;
     var rR = Math.max(0, src.indexOf('R')), rN = Math.max(0, src.indexOf('N'));
@@ -909,7 +1016,7 @@
       if ((nm === 'R' || nm === 'S' || nm === 'T' || nm === 'N') && src.indexOf(nm) === -1 && src.length < h) src.push(nm);
     });
     if (!src.length) src = ['R', 'N'];
-    var out = { v: 1, w: w, h: h, src: src, wires: [], parts: [], dots: [] };
+    var out = { v: opts.v === 1 || opts.v === 2 ? opts.v : (d0.v === 2 ? 2 : 1), w: w, h: h, src: src, wires: [], parts: [], dots: [] };
     if (!drawing || typeof drawing !== 'object') return out;
     var inb = function (x, y) { return x >= 0 && y >= 0 && x < w && y < h; };
     var cellKey = function (c) { return c.join(','); };
@@ -1014,7 +1121,8 @@
     runTable: runTable,
     loopCoils: function (drawing, devices) { return loopCoils(compile(drawing, devices), devices); },
     fromLayout: fromLayout,
-    clean: clean
+    clean: clean,
+    termPoints: termPoints
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = BTSeqNet; else window.BTSeqNet = BTSeqNet;

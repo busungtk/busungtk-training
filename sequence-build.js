@@ -100,7 +100,7 @@ var BTSeqBuild = (function () {
 
   // ───────── 부품 꺼내기 16가지 (11절 표) ─────────
   var PART_TYPES = [
-    { type: 'elb', group: '전원 · 조작', button: '누전차단기', kind: 'switch', prefix: 'ELB', sym: 'breaker', def: true,
+    { type: 'elb', group: '전원 · 조작', button: '누전차단기', kind: 'switch', prefix: 'ELB', sym: 'breaker', def: true, pair: true,
       label: function (n) { return '누전차단기 ' + n; } },
     { type: 'sw', group: '전원 · 조작', button: '스위치', kind: 'switch', prefix: 'SW', sym: 'switch',
       label: function (n) { return '스위치 ' + n; } },
@@ -342,6 +342,7 @@ var BTSeqBuild = (function () {
       var id = p.id, label = partLabel(p);
       var d = { kind: t.kind, label: label };
       if (t.def) d['default'] = true;
+      if (t.pair) d.pair = true;
       if (t.kind === 'sensor') {
         d.cond = id;
         d.contactLabel = { a: t.a, b: t.b };
@@ -485,7 +486,8 @@ var BTSeqBuild = (function () {
       h('span', null, b, pc.text);
       if (pc.sub) h('span', 'sq-pl', b, pc.sub);
       var placed = !!(onBoard && onBoard(pc));
-      if (placed) h('span', 'sq-onboard', b, '판에 있음');
+      var ob = h('span', 'sq-onboard', b, '판에 있음');
+      if (!placed) { ob.style.visibility = 'hidden'; ob.setAttribute('aria-hidden', 'true'); }
       b.setAttribute('aria-pressed', selNow === pc.sel ? 'true' : 'false');
       b.setAttribute('aria-label', label + ' ' + pc.text + (pc.sub ? ' ' + pc.sub : '') + (placed ? ' (판에 있음)' : '') + ' 고르기');
       b.disabled = !!disabled;

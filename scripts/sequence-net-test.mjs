@@ -39,16 +39,19 @@ function settle(dr, dev, env, faults) {
 
 // ---------- 사다리 판 → 그림 ----------
 // 단자 R(0,0) · N(0,1). 공통 접점은 맨 위 가로줄, 줄마다 아래로 한 줄씩(나란히 접점이 있으면 두 줄), 부하는 줄 끝에 세로로 나란히, 오른쪽 N 선.
-function toDrawingOld(layout) {
+// src 가 ['R','N'] 이 아닌 판(워크인 R S T N 등)은 지금도 이 모양이다. ['R','N'] 판의 새 모양은 아래 (차) 에서 따로 본다.
+function toDrawingOld(layout, src) {
+  src = src || ['R', 'N'];
+  const rR = Math.max(0, src.indexOf('R')), rN = Math.max(0, src.indexOf('N'));
+  const top = Math.max(rR, rN);
   const nf = layout.feed.length;
   const xr = nf + 1;
-  const b = B(1, 1, ['R', 'N']);
   const parts = [];
   const wires = [];
   const line = (...a) => wires.push(a);
-  line(0, 0, 1, 0);
-  layout.feed.forEach((c, i) => parts.push({ s: c, x: 1 + i, y: 0, d: 'h' }));
-  let y = 2;
+  line(0, rR, 1, rR);
+  layout.feed.forEach((c, i) => parts.push({ s: c, x: 1 + i, y: rR, d: 'h' }));
+  let y = top + 1;
   let maxXe = xr;
   const rungs = [];
   layout.rungs.forEach(rg => {
@@ -73,10 +76,10 @@ function toDrawingOld(layout) {
   });
   const hb = y;
   const xn = maxXe + 2;
-  line(xr, 0, xr, hb - 1);
-  line(0, 1, 0, hb);
+  line(xr, rR, xr, hb - 1);
+  line(0, rN, 0, hb);
   line(0, hb, xn, hb);
-  line(xn, 2, xn, hb);
+  line(xn, top + 1, xn, hb);
   rungs.forEach(rg => {
     const nl = rg.loads.length;
     if (nl > 1) line(rg.xe, rg.y, rg.xe, rg.y + nl - 1);
@@ -92,7 +95,7 @@ function toDrawingOld(layout) {
   });
   // 부품이 앉은 칸의 선은 뺀다
   parts.forEach(p => ws.delete(`${p.x},${p.y},${p.x + 1},${p.y}`));
-  return { v: 1, w: xn + 1, h: hb + 1, src: ['R', 'N'], wires: [...ws], parts };
+  return { v: 1, w: xn + 1, h: hb + 1, src: src.slice(), wires: [...ws], parts };
 }
 const toDrawing = layout => N.fromLayout(layout);
 function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
@@ -728,8 +731,7 @@ function crossDrawing(dots, rEnd) {
     const prev = i === 1 ? 'SW:a' : 'R' + (i - 1) + ':a';
     rungs.push({ slots: [{ c: prev, p: null }, { c: 'SW:a', p: null }, { c: 'SW:a', p: null }, { c: 'SW:a', p: null }, { c: 'SW:a', p: null }], loads: ['R' + i] });
   }
-  const dr = toDrawing({ feed: [], rungs });
-  dr.w = 40; dr.h = 24;
+  const dr = N.fromLayout({ feed: [], rungs }, { w: 40, h: 24 });
   let ms = 0, r;
   for (let i = 0; i < 20; i++) {
     const st = N.initState(devices, {});
@@ -752,10 +754,35 @@ function crossDrawing(dots, rEnd) {
   for (const m of D.missions) layouts.push([m.id + ' 빈 판', S.missionLayout(m, {})]);
   layouts.push(['보온배식대', bm.layout]);
   D.walkin.forEach(w => layouts.push(['워크인 ' + w.id, w.layout]));
-  const bad = layouts.filter(([, lay]) => !same(N.fromLayout(lay), toDrawingOld(lay))).map(([n]) => n);
-  t('fromLayout: 옛 toDrawing 과 같은 그림(' + layouts.length + '개 판)', bad.length === 0);
+  const S4 = ['R', 'S', 'T', 'N'];
+  const bad = layouts.filter(([, lay]) => !same(N.fromLayout(lay, { src: S4 }), toDrawingOld(lay, S4))).map(([n]) => n);
+  t('fromLayout: src R S T N 판은 옛 모양 그대로 · v 1 (' + layouts.length + '개 판)', bad.length === 0 && layouts.every(([, lay]) => N.fromLayout(lay, { src: S4 }).v === 1));
   const withSrc = N.fromLayout(bm.layout, { src: ['R', 'N'] });
   t('fromLayout: opts.src 를 줘도 기본과 같다', same(withSrc, N.fromLayout(bm.layout)));
+  // ['R','N'] 새 모양: v 2 · R (0,0) · N (w-1,0) 이 선이나 부품 끝에 닿음 · (0,1) 은 비어 있음 · 바닥 행을 가로지르는 N 선 없음
+  const touch = (dr, x, y) => dr.wires.some(k => { const q = k.split(',').map(Number); return (q[0] === x && q[1] === y) || (q[2] === x && q[3] === y); }) ||
+    dr.parts.some(p => (p.x === x && p.y === y) || (p.d === 'v' ? (p.x === x && p.y + 1 === y) : (p.x + 1 === x && p.y === y)));
+  const badNew = [];
+  layouts.forEach(([n, lay]) => {
+    const dr = N.fromLayout(lay);
+    const bottom = dr.h - 1;
+    let rowCells = 0;
+    dr.wires.forEach(k => { const q = k.split(',').map(Number); if (q[1] === bottom && q[3] === bottom) rowCells++; });
+    const fullRow = rowCells >= dr.w - 1;   // 바닥 행을 처음부터 끝까지 선으로 건너지르는 N 선
+    const ok = dr.v === 2 && dr.src.join() === 'R,N' && touch(dr, 0, 0) && touch(dr, dr.w - 1, 0) && !fullRow;
+    if (!ok) badNew.push(n);
+  });
+  t('fromLayout: R N 판은 v 2 · R (0,0) · N (w-1,0) 이 선이나 부품 끝에 닿음 · 바닥을 도는 N 선 없음(' + layouts.length + '개 판)', badNew.length === 0);
+  {
+    const lay = { feed: [], rungs: [{ slots: [{ c: 'SW:a', p: null }], loads: ['L'] }] };
+    const dr = N.fromLayout(lay);
+    t('fromLayout: R N 판 크기 — 기본 w = 줄 끝 + 1 + gap + 1, h = 마지막 행 + 1 · 부하 오른쪽은 N 세로선', dr.w === 4 && dr.h === 2 && dr.parts.length === 2 && touch(dr, 3, 1) && !touch(dr, 1, 0));
+    const big = N.fromLayout(lay, { w: 12, h: 10 });
+    t('fromLayout: opts.w · opts.h 는 그 크기, 자리가 모자라면 계산한 크기', big.w === 12 && big.h === 10 && N.fromLayout(lay, { w: 3, h: 1 }).w === dr.w && N.fromLayout(lay, { w: 3, h: 1 }).h === dr.h);
+    const two = N.fromLayout({ feed: ['SW:a'], rungs: lay.rungs }, { feedN: ['SW:a', 'SW:a'], w: 12, h: 10 });
+    t('fromLayout: feed 는 왼쪽 세로줄 · feedN 은 오른쪽 세로줄에 세로 부품, 줄은 두 번째 칸부터 아래', two.parts.filter(p => p.x === 0 && p.d === 'v').length === 1 && two.parts.filter(p => p.x === 11 && p.d === 'v').length === 2 &&
+      two.parts.filter(p => p.s === 'load:L')[0].y === 3);
+  }
 }
 
 // ---------- (카) 컨트롤러 부품이 compile · clean 에서 살아남는다 ----------
@@ -859,7 +886,54 @@ for (const m of D.missions) {
 }
 {
   const eq = DD.equip(bm);
-  t('equip(bm): 꼴 · 모범 그림이 runChecks 통과', goodPieces(eq.pieces) && eq.src.join() === 'R,N' && eq.task.checks.length === 64 && N.runChecks(eq.task, eq.model).pass === true);
+  t('equip(bm): 꼴 · 모범 그림이 runChecks 통과', goodPieces(eq.pieces) && eq.src.join() === 'R,N' && eq.task.checks.length === 65 && bm.build.checks.length === 64 && eq.v === 2 && eq.model.v === 2 && eq.model.w === 12 && eq.model.h === 10 && N.runChecks(eq.task, eq.model).pass === true);
+}
+
+{
+  // 기초 8개: 모범 그림 v 2 · 12 × 10 · 학습자 판 옵션(v 2)으로 정리해도 통과
+  const bad = D.missions.filter(m => {
+    const b = DD.basic(m);
+    const onBoard = N.clean(b.model, { devices: b.devices, pieces: b.pieces.map(p => p.s), w: b.w, h: b.h, src: b.src, v: 2 });
+    return !(b.v === 2 && b.model.v === 2 && b.model.w === 12 && b.model.h === 10 && onBoard.v === 2 && N.runChecks(b.task, onBoard).pass === true);
+  });
+  t('basic 8개: 모범 그림 v 2 · 12 × 10 · clean(v:2) 을 거쳐도 통과', D.missions.length === 8 && bad.length === 0);
+  // 보온배식대: 모범 그림이 isolate 검사까지 통과 · N 쪽(또는 R 쪽)만 선으로 바꾼 그림은 isolate 문장으로 떨어짐
+  const eq = DD.equip(bm);
+  const wireOf = (p) => p.x + ',' + p.y + ',' + p.x + ',' + (p.y + 1);
+  const without = (pick) => {
+    const m = JSON.parse(JSON.stringify(eq.model));
+    const p = m.parts.find(pick);
+    m.parts = m.parts.filter(q => q !== p);
+    m.wires.push(wireOf(p));
+    return m;
+  };
+  const isoMsg = eq.task.checks[eq.task.checks.length - 1].fail;
+  const noN = without(p => p.s === 'ELB:a' && p.x === eq.model.w - 1);
+  const noR = without(p => p.s === 'ELB:a' && p.x === 0);
+  const rN = N.runChecks(eq.task, noN), rR = N.runChecks(eq.task, noR);
+  t('보온배식대: 모범 그림에 ELB 접점이 R 쪽 · N 쪽 하나씩 있다', eq.model.parts.filter(p => p.s === 'ELB:a').map(p => p.x).sort((a, b) => a - b).join() === '0,11' && eq.pieces.some(p => p.s === 'ELB:a' && p.text === '접점' && p.sub === 'R · N 에 하나씩'));
+  t('보온배식대: N 쪽 누전차단기 접점을 선으로 바꾸면 isolate 문장으로 떨어짐', rN.pass === false && rN.message === isoMsg && rN.failedIndex === eq.task.checks.length - 1);
+  t('보온배식대: R 쪽만 선으로 바꿔도 isolate 문장으로 떨어짐', rR.pass === false && rR.message === isoMsg);
+  // 문장 없이 isolate 만 둔 check 는 기본 문장(undefined 가 아니라)
+  const last = eq.task.checks.length - 1;
+  const noMsgTask = Object.assign({}, eq.task, { checks: eq.task.checks.map((c, i) => i === last ? Object.assign({}, c, { fail: undefined }) : c) });
+  const rD = N.runChecks(noMsgTask, noN);
+  t('isolate 문장이 없으면 기본 문장으로 떨어짐', rD.pass === false && rD.failedIndex === last && typeof rD.message === 'string' && rD.message.length > 0);
+}
+{
+  // termPoints · clean 의 v 지키기 · reach
+  t('termPoints: v 2 · R N 이면 R 왼쪽 위 · N 오른쪽 위', same(N.termPoints({ v: 2, w: 12, src: ['R', 'N'] }), [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 11, y: 0 }]));
+  t('termPoints: v 1 · v 없음 · R S T N 은 왼쪽 세로 (0, i)', same(N.termPoints({ v: 1, w: 12, src: ['R', 'N'] }), [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 0, y: 1 }]) &&
+    same(N.termPoints({ w: 12, src: ['R', 'N'] }), N.termPoints({ v: 1, w: 12, src: ['R', 'N'] })) &&
+    same(N.termPoints({ v: 2, w: 12, src: ['R', 'S', 'T', 'N'] }).map(q => [q.x, q.y]), [[0, 0], [0, 1], [0, 2], [0, 3]]));
+  t('clean: v 를 지킨다(opts.v 우선, 없으면 그림의 v 2 만 2, 나머지 1)', N.clean({ v: 2, w: 6, h: 4 }).v === 2 && N.clean({ v: 1, w: 6, h: 4 }).v === 1 && N.clean({ w: 6, h: 4 }).v === 1 &&
+    N.clean({ v: 2, w: 6, h: 4 }, { v: 1 }).v === 1 && N.clean({ w: 6, h: 4 }, { v: 2 }).v === 2 && N.clean({ v: 2, w: 6, h: 4 }, { v: 3 }).v === 2 && N.clean(null).v === 1);
+  const dv = { SW: { kind: 'switch', label: '스위치' }, L: { kind: 'lamp', label: '램프' } };
+  const dr = N.fromLayout({ feed: [], rungs: [{ slots: [{ c: 'SW:a', p: null }], loads: ['L'] }] });
+  const st = N.initState(dv, {});
+  const r0 = N.settle(dr, dv, st, null);
+  t('solve: reach — 스위치가 꺼지면 N 쪽만, 켜지면 R · N 이 나온다', same(r0.reach.L, ['N']) &&
+    (() => { const s2 = N.initState(dv, {}); N.apply(dr, dv, s2, ['on', 'SW'], null); return same(N.settle(dr, dv, s2, null).reach.L.slice().sort(), ['N', 'R']); })());
 }
 
 // ---------- (하) 워크인 자유 형식 ----------
@@ -878,7 +952,7 @@ t('walkin: 부품 상자 · 조작이 단계마다 늘어난다', ['cs', 'ds'].e
 }));
 t('walkin: ④ 주회로 부품 · 부하', SPEC.cs.devices.MB.poles === 3 && SPEC.ds.devices.MB.poles === 4 && SPEC.cs.devices.WL !== undefined && SPEC.ds.devices.WL.color === 'white' &&
   SPEC.cs.stages[3].task.loads.includes('WL') && SPEC.ds.stages[3].task.loads.filter(l => l === 'WL').length === 1 && SPEC.cs.devices.C.dir === 'fwd' && SPEC.cs.devices.DH.dir === undefined &&
-  SPEC.cs.stages[3].task.after.length === 4 && SPEC.cs.stages[3].pieces.some(p => p.s === 'C52:m' && p.poles === 3) && SPEC.cs.stages[3].pieces.some(p => p.s === 'load3:C'));
+  SPEC.cs.stages[3].task.after.length === 5 && SPEC.cs.stages[3].pieces.some(p => p.s === 'C52:m' && p.poles === 3) && SPEC.cs.stages[3].pieces.some(p => p.s === 'load3:C'));
 for (const id of ['cs', 'ds']) {
   const w = SPEC[id];
   for (let k = 0; k < 4; k++) {
@@ -918,7 +992,16 @@ for (const id of ['cs', 'ds']) {
   const nfb = m1.parts.find(p => p.s === 'NFB:a');
   m1.wires.push(nfb.x + ',' + (nfb.y + 1) + ',' + (nfb.x + 1) + ',' + (nfb.y + 1));
   const rr = N.runTable(Object.assign({}, task, { devices: dev1 }), m1);
-  t('2P 차단기 한 극만 R 에 걸고 N 은 거치지 않아도 동작이 같아 통과 ' + id, rr.pass === true);
+  t('2P 차단기 한 극만 R 에 걸고 N 은 거치지 않으면 차단기 isolate 문장으로 떨어진다 ' + id, rr.pass === false && rr.message.startsWith('제어 전원 차단기를 내려도 전기가 이어진 부하가 있습니다.') && rr.after === 4);
+  // N 극 옆으로 돌아가는 선(극 왼쪽 점 → 한 칸 아래 → 오른쪽 점)을 더한 모범 그림
+  const m2 = JSON.parse(JSON.stringify(w.models[3]));
+  const nf = m2.parts.find(p => p.s === 'NFB:a');
+  m2.wires.push(nf.x + ',' + (nf.y + 1) + ',' + nf.x + ',' + (nf.y + 2), nf.x + ',' + (nf.y + 2) + ',' + (nf.x + 1) + ',' + (nf.y + 2));
+  const r2 = N.runTable(task, m2);
+  t('제어 전원 차단기 N 극을 비켜 가는 선을 더하면 차단기 isolate 문장으로 떨어진다 ' + id, r2.pass === false && r2.message.startsWith('제어 전원 차단기를 내려도 전기가 이어진 부하가 있습니다.'));
+  // 모범 그림은 네 단계 모두 isolate 포함해 통과(위 (하) 에서 확인) · 단계 1~3 에도 같은 항목이 있다
+  t('워크인 ' + id + ': 네 단계 task 모두 차단기 isolate after 항목이 있고 3상 부하는 뺀다', w.stages.every(st => st.task.after.some(a => a.faults && a.faults[0].dev === 'NFB' && Array.isArray(a.isolate) && !['C', 'DH', 'CF', 'UF'].some(l => a.isolate.includes(l)) && (id !== 'cs' || !a.isolate.includes('WL')))) &&
+    (id !== 'ds' || w.stages[3].task.after.some(a => a.faults && a.faults[0].dev === 'MB' && a.isolate.length === w.stages[3].task.loads.length)));
 }
 {
   // 정본 976줄 문장 · 세 모터 모두(CF · UF 도 주회로 소자를 빼면 같은 꼴 문장)
@@ -941,12 +1024,14 @@ for (const id of ['cs', 'ds']) {
   const loads = []; for (let i = 0; i <= 1; i++) cs.stages[i].loads.forEach(l => { if (!loads.includes(l)) loads.push(l); });
   const lay = { feed: ['NFB:a'], rungs: cs.layout.rungs.filter(r => r.loads.every(l => loads.includes(l))).map(r => ({ slots: r.slots.map(s => ({ c: s.c, p: s.p })), loads: r.loads.slice() })) };
   const opts = { devices: w.devices, w: w.w, h: w.h, src: w.src, pieces: st2.pieces.map(p => p.s) };
+  // 이 판은 NFB 를 한 극짜리 접점으로 앞에 놓은 약식 그림이라 N 이 차단기를 거치지 않는다. 자기유지 시험은 코일 고리만 보므로 차단기 isolate after 는 뺀 task 로 돌린다.
+  const st2task = Object.assign({}, st2.task, { after: [] });
   const toDraw = (l) => { const d = N.fromLayout(l, { src: w.src }); d.w = w.w; d.h = w.h; return N.clean(d, opts); };
   const good = toDraw(lay);
-  t('자기유지(그림): 사다리 모범 판을 옮긴 그림은 고리 없음 · 단계 2 통과', N.loopCoils(good, w.devices).length === 0 && N.runTable(st2.task, good).pass === true);
+  t('자기유지(그림): 사다리 모범 판을 옮긴 그림은 고리 없음 · 단계 2 통과', N.loopCoils(good, w.devices).length === 0 && N.runTable(st2task, good).pass === true);
   lay.rungs.find(x => x.loads.includes('C52')).slots.find(s => s.c === 'COMP:a').p = 'C52:a';
   const bad = toDraw(lay);
-  const r = N.runTable(st2.task, bad);
+  const r = N.runTable(st2task, bad);
   t('자기유지(그림): 52C 자기유지를 넣은 그림은 C52 를 고리로 고르고 자기유지 문장으로 떨어짐', JSON.stringify(N.loopCoils(bad, w.devices)) === '["C52"]' && r.pass === false && r.message.startsWith(S.LATCH_MSG + ' '));
   t('자기유지(그림): 모범 그림 8장에는 코일 고리가 없다', ['cs', 'ds'].every(id => SPEC[id].models.every(m => N.loopCoils(m, SPEC[id].devices).length === 0)));
 }

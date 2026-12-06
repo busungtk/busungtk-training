@@ -34,6 +34,8 @@
           out.push({ s: id + ':m', sym: 'contact-a', text: '주접점 3극', sub: d.kind === 'trip' ? '늘 통함' : '코일이 켜지면 닫힘', part: id, partLabel: label, poles: 3 });
         } else if (k === 'a' && d.kind === 'switch' && d.poles >= 2) {
           out.push({ s: id + ':a', sym: 'breaker', text: d.poles + '극', sub: '', part: id, partLabel: label, poles: d.poles });
+        } else if (k === 'a' && d.pair && !(d.poles >= 2)) {
+          out.push({ s: id + ':a', sym: 'contact-a', text: '접점', sub: 'R · N 에 하나씩', part: id, partLabel: label, poles: 1 });
         } else {
           out.push({ s: id + ':' + k, sym: k === 'b' ? 'contact-b' : 'contact-a', text: plain.length > 1 ? k + '접점' : '접점',
             sub: (plain.length > 1 && d.contactLabel && d.contactLabel[k]) || '', part: id, partLabel: label, poles: 1 });
@@ -66,22 +68,29 @@
     });
     var devices = clone(m.devices), env = clone(m.env || {}), envLabels = clone(m.envLabels || {});
     return {
-      src: ['R', 'N'], w: 12, h: 10, devices: devices, env: env, envLabels: envLabels,
+      v: 2, src: ['R', 'N'], w: 12, h: 10, devices: devices, env: env, envLabels: envLabels,
       pieces: pieces(devices, contacts, loads), controls: (m.controls || []).slice(),
       task: { devices: devices, env: env, envLabels: envLabels, checks: m.checks },
       // 답 · 해설 보기에 쓰는 모범 그림(빈칸 넣기 모범 배치를 그림으로 옮긴 것)
-      model: m.answer ? seqNet().fromLayout(seqEngine().missionLayout(m, m.answer), { gap: 2 }) : null
+      model: m.answer ? seqNet().fromLayout(seqEngine().missionLayout(m, m.answer), { gap: 2, w: 12, h: 10 }) : null
     };
   }
 
   function equip(eq) {
     var b = eq.build;
     var devices = clone(eq.devices), env = clone(eq.env || {}), envLabels = clone(eq.envLabels || {});
+    // 누전차단기는 R · N 을 같이 끊는 2극: pair 가 있는 접점은 오른쪽(N) 세로줄에도 하나 더 놓는다
+    var feedN = (eq.layout.feed || []).filter(function (c) { var d = devices[splitC(c).dev]; return d && d.pair; });
+    // 끊어짐 검사: 스위치를 켜고 누전차단기를 내리면 어느 부하도 단자에 닿지 않아야 한다(한 극만 끊은 그림을 거른다). 원본 checks 는 빈칸 넣기도 쓰므로 바꾸지 않는다.
+    var checks = (b.checks || []).concat([{
+      'do': [['on', 'SW'], ['off', 'ELB']], expect: {}, isolate: ['GL', 'H1', 'H2', 'RL'],
+      fail: '누전차단기를 내려도 전기가 이어진 부하가 있습니다. 누전차단기는 R · N 두 선을 같이 끊습니다. R 쪽과 N 쪽에 누전차단기 접점을 하나씩 넣으세요.'
+    }]);
     return {
-      src: ['R', 'N'], w: 12, h: 10, devices: devices, env: env, envLabels: envLabels,
+      v: 2, src: ['R', 'N'], w: 12, h: 10, devices: devices, env: env, envLabels: envLabels,
       pieces: pieces(devices, b.contacts, b.loads), controls: (b.controls || []).slice(),
-      task: { devices: devices, env: env, envLabels: envLabels, checks: b.checks },
-      model: seqNet().fromLayout(eq.layout)
+      task: { devices: devices, env: env, envLabels: envLabels, checks: checks },
+      model: seqNet().fromLayout(eq.layout, { w: 12, h: 10, feedN: feedN })
     };
   }
 
@@ -170,7 +179,7 @@
   }
 
   // 열동 계전기 주회로 소자가 그 모터 앞에 있는지: 모든 출력을 켠 채 51 의 주회로 조각만 열면 모터가 꺼져야 한다(정본 15.7)
-  function afterTests(id, devices) {
+  function afterTests(id, devices, allLoads) {
     var cs = id === 'cs';
     var list = [
       { ol: 'C51', load: 'C', set: cs ? { SW1: true, COMP: true } : { COMP: true } },
@@ -194,12 +203,25 @@
       set: cs ? { SW1: true, COMP: true, FHPC: true, FAN: true, HEAT: true } : { COMP: true, HPC: true, UFM: true, DEF: true },
       faults: [{ dev: 'MB', mode: 'open' }],
       expect: cs ? {} : { WL: false, CTRL: false },
+      isolate: cs ? undefined : allLoads,
       noPhase: ['C', 'DH', 'CF', 'UF'],
       message: cs
         ? '메인 차단기를 내려도 모터 · 히터에 전기가 닿습니다. R · S · T 세 상이 모두 메인 차단기를 거쳐 가는지 보세요.'
         : '메인 누전차단기를 내려도 전기가 남는 곳이 있습니다. R · S · T · N 이 모두 메인 누전차단기를 거쳐 가는지 보세요.'
     });
     return out;
+  }
+
+  // 제어 전원 차단기를 내리면 제어 부하가 어느 단자에도 닿지 않아야 한다(R · N 이 모두 차단기를 거쳐야 통과)
+  function nfbItem(loads) {
+    return {
+      set: {}, faults: [{ dev: 'NFB', mode: 'open' }], isolate: loads,
+      message: '제어 전원 차단기를 내려도 전기가 이어진 부하가 있습니다. 제어 전원 차단기는 R · N 을 같이 끊습니다. R · N 이 모두 차단기를 거쳐 가는지 보세요.'
+    };
+  }
+  var PHASE3 = ['C', 'DH', 'CF', 'UF'];
+  function ctrlLoads(id, list) {
+    return list.filter(function (l) { return PHASE3.indexOf(l) === -1 && !(id === 'cs' && l === 'WL'); });
   }
 
   // 입력 id → 조작 단추 이름(switch · out 은 그 id, sensor 는 env:조건, trip 은 trip:id)
@@ -366,7 +388,7 @@
       stages.push({
         title: st.title, goal: st.goal, rules: rules, learn: st.learn,
         pieces: pieces(devices, contacts, loads), controls: controlsOf(devices, inputs),
-        task: { devices: devices, env: env, envLabels: envLabels, inputs: inputs.slice(), loads: loads.slice(), expect: st.expect, explain: st.explain, mode: 'draw' }
+        task: { devices: devices, env: env, envLabels: envLabels, inputs: inputs.slice(), loads: loads.slice(), expect: st.expect, explain: st.explain, mode: 'draw', after: [nfbItem(ctrlLoads(id, loads))] }
       });
     });
 
@@ -402,7 +424,7 @@
       controls: controlsOf(devices, inputs),
       task: {
         devices: devices, env: env, envLabels: envLabels, inputs: inputs.slice(), loads: loads4.slice(),
-        expect: expect4, explain: explain4(id, devices, base.explain), mode: 'draw', after: afterTests(id, devices)
+        expect: expect4, explain: explain4(id, devices, base.explain), mode: 'draw', after: afterTests(id, devices, loads4.slice()).concat([nfbItem(ctrlLoads(id, loads4))])
       }
     });
 
@@ -433,8 +455,8 @@
     });
     diff.push('열동 계전기 · 과전류 계전기는 「과부하 걸기」 단추로 떨어뜨립니다. 주회로 소자는 걸려도 늘 통하고, 걸리면 제어 회로의 보조 접점만 바뀝니다(실물과 같습니다).');
     diff.push(cs
-      ? '제어 전원 차단기 NFB 는 2P 15A 로 R · N 을 같이 끊습니다(도면 R101 · N100). 한 극만 R 에 걸고 N 은 차단기를 거치지 않게 그려도 동작이 같아 통과합니다.'
-      : '제어 전원 ELB 는 2P 15A(CONTROL POWER)로 R · N 을 같이 끊습니다. 한 극만 R 에 걸고 N 은 차단기를 거치지 않게 그려도 동작이 같아 통과합니다.');
+      ? '제어 전원 차단기 NFB 는 2P 15A 로 R · N 을 같이 끊습니다(도면 R101 · N100). R · N 이 모두 차단기를 거쳐야 통과합니다.'
+      : '제어 전원 ELB 는 2P 15A(CONTROL POWER)로 R · N 을 같이 끊습니다. R · N 이 모두 차단기를 거쳐야 통과합니다.');
     diff.push(cs
       ? '주회로: 전원 단자 → 메인 차단기 NFB 3P(1구) → 52C 주접점 → 51C 주회로 소자 → 압축기 모터 C · 52H 주접점 → 제상 히터 DH · 52CF 주접점 → 51CF → 응축기 팬 모터 CF · 52UF 주접점 → 51UF → 쿨러 팬 모터 UF. 제어 전원 NFB 2P 는 전원 단자 쪽에서 따로 갈라집니다. 전원램프 WL 은 전원 단자 R · N 에 바로(차단기 앞) 이어집니다.'
       : '주회로: 전원 단자 → ELB 4P → 52C → 51C → 압축기 모터 C · 52H → 제상 히터 DH · 52CF → 51CF → 응축기 팬 모터 CF · 52UF → 51UF → 증발기 팬 모터 UF. 제어 ELB 2P 는 ELB 4P 뒤에서 갈라집니다.');

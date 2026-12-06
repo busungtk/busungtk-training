@@ -284,5 +284,29 @@ t('직접 만들기: press 로 만든 모범 판이 만들기 검사를 통과',
 t('직접 만들기: 과열퓨즈를 빼면 통과하지 못함', S.runLayoutChecks(task, S.cleanBoard(built(5), bm.devices)).pass === false);
 t('직접 만들기: 만든 판이 모두 만들기의 부품 목록 안', ops.restrictBoard(good, bm.build.contacts, bm.build.loads).rungs.length === good.rungs.length);
 
+
+// (자) 누전차단기 = 2극(pair), 사다리 그림의 2극 자리 고르기
+{
+  const a = ops.addPart([], 'elb');
+  const a2 = ops.addPart(a.parts, 'sw');
+  t('2극: 누전차단기로 만든 장치에 pair: true', ops.devicesOf(a2.parts).devices.ELB1.pair === true);
+  t('2극: 스위치 장치에는 pair 없음', ops.devicesOf(a2.parts).devices.SW1.pair === undefined);
+  const saved = ops.saveInto([], '시험', a2.parts, { feed: ['ELB1:a', 'SW1:a'], rungs: [] }, '2026-12-04T00:00:00Z');
+  const back = ops.restoreWork(JSON.parse(JSON.stringify(saved.list[0])));
+  t('2극: 저장 → 불러오기 뒤에도 pair: true', ops.devicesOf(back.parts).devices.ELB1.pair === true);
+  globalThis.document = { readyState: 'loading', addEventListener() {} };
+  globalThis.window.addEventListener = () => {};
+  require('../sequence-ui.js');
+  const pf = globalThis.window.BTSeqUI && globalThis.window.BTSeqUI.pairFeed;
+  t('2극: pairFeed 가 내놓아져 있음', typeof pf === 'function');
+  t('2극: 빌더 장치 feed [ELB1:a, SW1:a] → 0번째만', same(pf(['ELB1:a', 'SW1:a'], ops.devicesOf(a2.parts).devices), [0]));
+  const bmq = D.equip.find((e) => e.id === 'bain-marie');
+  t('2극: 보온배식대 feed → ELB 자리(0번째)만', same(pf(bmq.layout.feed, bmq.devices), [0]));
+  const basic = D.missions[0];
+  t('2극: 기초 과제 feed → 없음(모든 과제)', D.missions.every((m) => pf((m.layout || {}).feed, m.devices).length === 0));
+  t('2극: pair 없는 장치만 있는 feed → 없음', same(pf(['SW:a', null], { SW: { kind: 'switch' } }), []));
+  t('2극: feed 가 비었거나 장치표가 없어도 깨지지 않음', same(pf([], {}), []) && same(pf(['X:a'], undefined), []));
+}
+
 console.log(pass + '/' + total + ' 통과');
 if (pass !== total) process.exit(1);

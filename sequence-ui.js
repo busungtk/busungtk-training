@@ -14,7 +14,7 @@
 
   // sequence-build.js 가 부를 때 읽어 가는 것들(함수 선언은 끌어올려지므로 맨 위에서 내놓는다)
   window.BTSeqUI = {
-    el: el, h: h, keys: keys, parseC: parseC, partSym: partSym, drawLadder: drawLadder,
+    el: el, h: h, keys: keys, parseC: parseC, partSym: partSym, drawLadder: drawLadder, pairFeed: pairFeed,
     LivePanel: LivePanel, makeJudge: makeJudge, record: record, who: who,
     isPassed: function (key) { return !!passed[key]; },
     // 듣는 함수를 빼는 함수를 돌려준다(화면을 다시 그릴 때 옛 함수가 쌓이지 않게)
@@ -190,6 +190,23 @@
     return 18;
   }
 
+  // 전원선(feed) 중 2극 차단기(장치에 pair: true)인 자리의 번호들. 이 접점은 N 세로선에도 같은 높이로 그린다
+  function pairFeed(feed, devices) {
+    var out = [];
+    (feed || []).forEach(function (c, i) {
+      var pc = parseC(c);
+      var d = pc && devices && devices[pc.dev];
+      if (d && d.pair === true) out.push(i);
+    });
+    return out;
+  }
+  // 글자 폭 어림(한글 · 전각은 font-size 만큼, 영문 숫자는 0.58)
+  function textW(txt, fs) {
+    var w = 0;
+    for (var i = 0; i < txt.length; i++) w += txt.charCodeAt(i) > 127 ? 1 : 0.58;
+    return w * fs;
+  }
+
   function drawLadder(svg, layout, devices, result, opts) {
     opts = opts || {};
     var res = result || null;
@@ -202,6 +219,9 @@
     devices = devices || {};
     var feed = layout.feed || [];
     var rungs = layout.rungs || [];
+    var pairAt = {};
+    pairFeed(feed, devices).forEach(function (i) { pairAt[i] = true; });
+    var pairCuts = [];   // 2극 접점의 cy: N 세로선을 이 자리에서 끊는다
 
     while (svg.firstChild) svg.removeChild(svg.firstChild);
 
@@ -268,17 +288,32 @@
       wire(L, cy - FEEDH / 2, L, cy - 10, live && fr && fr.in);
       wire(L, cy + 10, L, cy + FEEDH / 2, live && fr && fr.out);
       var fp = svg;
-      if (free) fp = hitGroup(svg, 'f.' + i, '전원선 ' + (dev.label || pc.dev) + ' ' + pc.k + '접점. 부품을 고르고 누르면 바꾸고, 고른 것 없이 누르면 뺍니다', [L - 14, cy - FEEDH / 2 + 6, 190, FEEDH - 12], function (e) { free.onFeed(i, e); });
+      var isPair = !!pairAt[i];
+      if (free) fp = hitGroup(svg, 'f.' + i, '전원선 ' + (dev.label || pc.dev) + ' ' + pc.k + '접점' + (isPair ? '. R · N 두 선을 같이 끊습니다' : '') + '. 부품을 고르고 누르면 바꾸고, 고른 것 없이 누르면 뺍니다', [L - 14, cy - FEEDH / 2 + 6, 190, FEEDH - 12], function (e) { free.onFeed(i, e); });
       var g = el('g', { transform: 'translate(' + L + ',' + cy + ') rotate(90)' }, fp);
       contactBars(g, 0, 0, pc.k, live && fr && fr.out);
       el('text', { x: L + 22, y: cy - 1, 'class': 'sq-strong' }, fp, shown(dev, pc.dev));
       var cl = dev.contactLabel && dev.contactLabel[pc.k];
       if (cl) el('text', { x: L + 22, y: cy + 13, 'class': 'sq-sm' }, fp, cl);
+      if (isPair) {
+        // 오른쪽 N 선의 같은 접점(꾸밈) + 한 손잡이 표시 점선
+        pairCuts.push(cy);
+        var gN = el('g', { transform: 'translate(' + Rx + ',' + cy + ') rotate(90)', 'aria-hidden': 'true' }, svg);
+        contactBars(gN, 0, 0, pc.k, false);   // N 세로선은 「전기가 와 있음」(주황)으로 칠하지 않는다 — 거울 접점도 같게
+        var tw = Math.max(textW(shown(dev, pc.dev), 13), cl ? textW(cl, 11) : 0);
+        var dx1 = L + 22 + tw + 10, dx2 = Rx - 16;
+        if (dx1 < dx2 - 6) el('line', { x1: dx1, y1: cy, x2: dx2, y2: cy, 'class': 'sq-w', style: 'stroke-dasharray:4 4', 'aria-hidden': 'true' }, svg);
+      }
     });
     var feedBottom = TOP + feed.length * FEEDH;
     if (!feed.length) wire(L, railY0, L, railEnd, live && res.rail);
     else wire(L, feedBottom, L, railEnd, live && res.rail);
-    wire(Rx, railY0, Rx, railEnd, false);
+    var ry = railY0;
+    pairCuts.forEach(function (cy) {
+      wire(Rx, ry, Rx, cy - 10, false);
+      ry = cy + 10;
+    });
+    wire(Rx, ry, Rx, railEnd, false);
 
     // 줄
     rungs.forEach(function (rung, ri) {
@@ -1470,7 +1505,8 @@
           h('span', null, b, pc.text);
           if (pc.sub) h('span', 'sq-pl', b, pc.sub);
           var placed = !!seen[pc.sel];
-          if (placed) h('span', 'sq-onboard', b, '판에 있음');
+          var ob = h('span', 'sq-onboard', b, '판에 있음');
+          if (!placed) { ob.style.visibility = 'hidden'; ob.setAttribute('aria-hidden', 'true'); }
           b.setAttribute('aria-pressed', selNow === pc.sel ? 'true' : 'false');
           b.setAttribute('aria-label', label + ' ' + pc.text + (pc.sub ? ' ' + pc.sub : '') + (placed ? ' (판에 있음)' : '') + ' 고르기');
           b.disabled = disabled;

@@ -6,7 +6,9 @@ var BTSeqDraw = (function () {
   'use strict';
 
   var STEP = 32, OX = 56, OY = 30;          // 점 간격 · 판 왼쪽 여백(전원 단자 이름) · 위 여백
-  var ZOOMS = [0.5, 0.75, 1];
+  var ZOOMS = [0.5, 0.75, 1, 1.25, 1.5];
+  var HOLD_MS = 150;   // 손가락: 점을 이만큼 누르고 있어야 끌기가 선이 된다(바로 밀면 페이지 스크롤)
+  function coarse() { try { return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); } catch (e) { return false; } }
   var UNDO_MAX = 30;
   var NAME_MAX = 30, MAX_SAME = 4, MAX_PARTS = 24, MAX_SAVES = 20;
   var DELAYS = [1, 3, 5, 10];
@@ -32,7 +34,6 @@ var BTSeqDraw = (function () {
     cellPiece: '이 부품은 선 위의 칸에 놓습니다. 칸을 누르세요.',
     keyCell: '칸에 넣으려면 Shift 를 누른 채 화살표를 누르세요.',
     dotOnly: '네 방향이 만나는 점에만 찍습니다.',
-    keyErase: '선이나 부품을 지우려면 Shift 를 누른 채 화살표를 누르세요.',
     noLoad: '부하가 하나도 없습니다. 램프나 모터를 그려 넣으세요.',
     noCoil: '코일을 판에 넣지 않은 부품이 있습니다: ',
     noCoilTail: '. 코일이 없으면 접점이 움직이지 않습니다.',
@@ -42,12 +43,15 @@ var BTSeqDraw = (function () {
     totalParts: '부품은 모두 24개까지입니다.',
     saveFull: '저장은 20개까지입니다. 안 쓰는 회로를 지운 뒤 저장하세요.',
     confirmReset: '판을 비우고 바꿀까요?',
-    tool: {
-      wire: '점을 차례로 누르면 선이 이어집니다. 같은 점을 다시 누르면 멈춥니다.',
-      part: '고른 부품을 선 위의 칸에 놓습니다. 선이 있던 칸은 부품으로 바뀝니다.',
-      erase: '선 한 칸이나 부품을 누르면 지웁니다.',
-      dot: '네 방향이 만나는 점을 누르면 접속점(검은 점)을 찍고, 다시 누르면 뺍니다.'
-    }
+    noteWire: '점에서 끌면 선이 그어집니다. 점을 하나씩 눌러도 이어지고, 선이나 부품이 있는 점에 닿으면 멈춥니다. 선이나 부품을 누르면 지울 수 있습니다.',
+    noteWireTouch: '점을 잠깐 누르고 있다가 끌면 선이 그어집니다. 점을 하나씩 눌러도 이어지고, 선이나 부품이 있는 점에 닿으면 멈춥니다. 선이나 부품을 누르면 지울 수 있습니다.',
+    notePart: '넣을 칸(선 한 칸)을 누르세요. 넣으면 다시 선 긋기로 돌아갑니다.',
+    notePart3: '넣을 점을 누르세요. 가로로 이웃한 점 세 개에 놓이고 넣으면 다시 선 긋기로 돌아갑니다.',
+    pickCell: '선 한 칸을 골랐습니다. 지우기 단추나 Delete 로 지웁니다.',
+    pickPartHead: '「',
+    pickPartTail: '」 부품을 골랐습니다. 지우기 단추나 Delete 로 지웁니다.',
+    del: '지우기',
+    boardLabel: '회로 그리기 판. 점에서 끌거나 점을 눌러 선을 긋습니다. 화살표로 점을 옮기고 Enter 로 누릅니다. Shift 와 화살표는 칸을 고릅니다. 부품을 골라 두었으면 그 칸에 넣습니다. 고른 것은 Delete 로 지웁니다.'
   };
 
   function U() { return window.BTSeqUI; }
@@ -118,15 +122,40 @@ var BTSeqDraw = (function () {
   }
 
   // ───────── 그림 자료 ─────────
-  function emptyDrawing(w, hh, src) {
-    return { v: 1, w: w, h: hh, src: (src || ['R', 'N']).slice(), wires: [], dots: [], parts: [] };
+  // 그림 꼴 v: 1 = 옛 꼴(전원 단자가 왼쪽 세로), 2 = 위쪽 꼴(단상 R · N 이 위 양끝). v 를 안 주면 2
+  function emptyDrawing(w, hh, src, v) {
+    return { v: v === 1 ? 1 : 2, w: w, h: hh, src: (src || ['R', 'N']).slice(), wires: [], dots: [], parts: [] };
   }
   function copyD(d) {
     return {
-      v: 1, w: d.w, h: d.h, src: d.src.slice(), wires: d.wires.slice(), dots: (d.dots || []).slice(),
+      v: d.v === 2 ? 2 : 1, w: d.w, h: d.h, src: d.src.slice(), wires: d.wires.slice(), dots: (d.dots || []).slice(),
       parts: d.parts.map(function (p) { return { s: p.s, x: p.x, y: p.y, d: p.d }; })
     };
   }
+  // 전원 단자 자리. 계산 쪽(BTSeqNet.termPoints)이 있으면 그것을, 없으면 같은 규칙의 아래 함수를 쓴다.
+  // 꼴 v 2 이고 src 가 정확히 R · N 이면 R 왼쪽 위 · N 오른쪽 위, 그 밖은 src 순서대로 왼쪽 세로 (0, i)
+  function termPointsLocal(d) {
+    d = isObj(d) ? d : {};
+    var src = Array.isArray(d.src) ? d.src : ['R', 'N'];
+    if (d.v === 2 && src.length === 2 && src[0] === 'R' && src[1] === 'N') {
+      return [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: (isInt(d.w) ? d.w : 1) - 1, y: 0 }];
+    }
+    return src.map(function (name, i) { return { name: name, x: 0, y: i }; });
+  }
+  function termPts(d) {
+    var N = NET();
+    if (N && typeof N.termPoints === 'function') {
+      try { return N.termPoints(d); } catch (e) { /* 아래 대체 함수로 */ }
+    }
+    return termPointsLocal(d);
+  }
+  function termAt(d, x, y) {
+    var found = null;
+    termPts(d).forEach(function (t) { if (t.x === x && t.y === y) found = t; });
+    return found;
+  }
+  function topTerms(d) { var t = termPts(d); return d.v === 2 && t.length === 2 && t[0].y === 0 && t[1].y === 0 && t[1].x > 0; }
+
   function inBoard(d, x, y) { return x >= 0 && y >= 0 && x < d.w && y < d.h; }
   function cellInBoard(d, c) { return inBoard(d, c.x1, c.y1) && inBoard(d, c.x2, c.y2); }
 
@@ -173,7 +202,8 @@ var BTSeqDraw = (function () {
       if (inList(TERMS, n) && src.indexOf(n) < 0 && src.length < hh) src.push(n);
     });
     if (!src.length) src = ['R', 'N'];
-    var out = emptyDrawing(w, hh, src);
+    // 꼴 v 는 BTSeqNet.clean 과 같은 규칙: opts.v 가 1 · 2 면 그것, 아니면 저장값이 2 일 때만 2
+    var out = emptyDrawing(w, hh, src, (opts.v === 1 || opts.v === 2) ? opts.v : (raw.v === 2 ? 2 : 1));
     var allowed = null;
     if (Array.isArray(opts.pieces)) {
       allowed = {};
@@ -282,6 +312,146 @@ var BTSeqDraw = (function () {
     return added ? res(nd, true) : res(d, false);
   }
 
+  // 점 a 에서 점 b 까지. 같은 줄이 아니면 L자 두 다리(움직임이 큰 축 먼저, 같으면 가로 먼저)로 놓는다
+  function lWire(d, a, b, devices) {
+    if (!a || !b) return res(d, false);
+    if (a[0] === b[0] || a[1] === b[1]) return addWire(d, a, b, devices);
+    var corner = Math.abs(b[0] - a[0]) >= Math.abs(b[1] - a[1]) ? [b[0], a[1]] : [a[0], b[1]];
+    var r1 = addWire(d, a, corner, devices);
+    var r2 = addWire(r1.drawing, corner, b, devices);
+    return res(r2.drawing, r1.changed || r2.changed);
+  }
+  // 이 점에 이미 선 · 전원 단자 · 부품 끝 · 접속점 중 하나가 있는가(점을 눌러 잇다가 닿으면 멈추는 판정)
+  function autoStop(d, devices, p) {
+    var x = p[0], y = p[1];
+    if (termAt(d, x, y)) return true;
+    if ((d.dots || []).indexOf(x + ',' + y) >= 0) return true;
+    var hit = d.wires.some(function (k) {
+      var n = k.split(',').map(Number);
+      return (n[0] === x && n[1] === y) || (n[2] === x && n[3] === y);
+    });
+    if (hit) return true;
+    return d.parts.some(function (q) {
+      return partPoints(q, devices).some(function (pt) { return pt[0] === x && pt[1] === y; });
+    });
+  }
+  // 칸(또는 3상 부하 몸통 · 점)을 눌렀을 때 고르는 것: { kind: 'cell', x, y, dir } | { kind: 'part', i } | null.
+  // target = { kind: 'cell', x, y, dir } | { kind: 'part', i } | { kind: 'pt', x, y }(3상 부하의 U · V · W 점)
+  function pickAt(d, devices, target) {
+    if (!target) return null;
+    if (target.kind === 'part') return (target.i >= 0 && target.i < d.parts.length) ? { kind: 'part', i: target.i } : null;
+    var i;
+    if (target.kind === 'pt') {
+      for (i = 0; i < d.parts.length; i++) {
+        var sp = partSpan(d.parts[i].s, devices);
+        if (sp && sp.kind === 'load3' && d.parts[i].y === target.y && target.x >= d.parts[i].x && target.x <= d.parts[i].x + 2) return { kind: 'part', i: i };
+      }
+      return null;
+    }
+    if (target.kind !== 'cell') return null;
+    var dir = target.dir === 'v' ? 'v' : 'h';
+    var key = ckey(cellFrom(target.x, target.y, dir));
+    if (d.wires.indexOf(key) >= 0) return { kind: 'cell', x: target.x, y: target.y, dir: dir };
+    for (i = 0; i < d.parts.length; i++) {
+      if (partCells(d.parts[i], devices).indexOf(key) >= 0) return { kind: 'part', i: i };
+    }
+    return null;
+  }
+  // 고른 것을 둘러싸는 사각형(viewBox 좌표). 없으면 null
+  function pickBox(d, devices, pick) {
+    if (!pick) return null;
+    var PAD = 8;
+    function px(x) { return OX + x * STEP; }
+    function py(y) { return OY + y * STEP; }
+    if (pick.kind === 'cell') {
+      var c = cellFrom(pick.x, pick.y, pick.dir);
+      return { x: px(c.x1) - PAD, y: py(c.y1) - PAD, w: px(c.x2) - px(c.x1) + 2 * PAD, h: py(c.y2) - py(c.y1) + 2 * PAD };
+    }
+    var p = d.parts[pick.i];
+    var sp = p && partSpan(p.s, devices);
+    if (!sp) return null;
+    if (sp.kind === 'load3') return { x: px(p.x) - 12 - 2, y: py(p.y) - PAD, w: 2 * STEP + 24 + 4, h: 46 + 2 * PAD };
+    var cs = partCellList(p, devices);
+    var x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    cs.forEach(function (c2) {
+      x1 = Math.min(x1, c2.x1); y1 = Math.min(y1, c2.y1); x2 = Math.max(x2, c2.x2); y2 = Math.max(y2, c2.y2);
+    });
+    return { x: px(x1) - PAD, y: py(y1) - PAD, w: px(x2) - px(x1) + 2 * PAD, h: py(y2) - py(y1) + 2 * PAD };
+  }
+  // 가로 부품의 이름 글자를 부품 아래로 내릴까: 바로 위 칸(같은 x, y-1 의 가로 칸)에 다른 부품이 있으면 그렇다
+  function labelBelow(d, devices, p) {
+    if (!p || p.d === 'v') return false;
+    var sp = partSpan(p.s, devices);
+    if (!sp || sp.kind === 'load3') return false;
+    var key = ckey(cellFrom(p.x, p.y - 1, 'h'));
+    return d.parts.some(function (q) { return q !== p && partCells(q, devices).indexOf(key) >= 0; });
+  }
+  // 글자 폭 어림(11px 글씨: 한글은 11, 영문 · 숫자 · 기호는 6.4)
+  function tagW(txt) {
+    var w = 0;
+    for (var i = 0; i < txt.length; i++) w += txt.charCodeAt(i) > 127 ? 11 : 6.4;
+    return w;
+  }
+  function overlap(a, b) {
+    var w = Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1), hh = Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1);
+    return w > 0 && hh > 0 ? w * hh : 0;
+  }
+  // 가로 부품의 이름 글자를 위 · 아래 어디에 쓸지 고른다 → { 조각 번호: true(아래) }.
+  // 위 줄부터 · 왼쪽부터 차례로 정한다. 위에 써서 먼저 놓은 글자나 다른 부품 몸통과 겹치지 않으면 위,
+  // 겹치면 겹치는 넓이(글자끼리는 3배로 친다)가 더 작은 쪽.
+  function labelSides(d, devices) {
+    var px = function (x) { return OX + x * STEP; };
+    var py = function (y) { return OY + y * STEP; };
+    var bodies = [], placed = [], items = [], below = {};
+    // 위쪽 단자(R 왼쪽 위 · N 오른쪽 위)의 이름 글자 자리도 먼저 잡는다 — 그 옆 칸 부품 이름이 R · N 을 덮지 않게
+    if (topTerms(d)) termPts(d).forEach(function (t) {
+      var tw = tagW(t.name) / 2;
+      placed.push({ x1: px(t.x) - tw, x2: px(t.x) + tw, y1: py(t.y) - 21, y2: py(t.y) - 10 });
+    });
+    d.parts.forEach(function (p, i) {
+      var sp = partSpan(p.s, devices);
+      if (!sp) return;
+      if (sp.kind === 'load3') {
+        bodies.push({ i: i, x1: px(p.x) - 12, x2: px(p.x + 2) + 12, y1: py(p.y), y2: py(p.y) + 46 });
+        return;
+      }
+      var cells = partCellList(p, devices);
+      cells.forEach(function (c) {
+        var cx = (px(c.x1) + px(c.x2)) / 2, cy = (py(c.y1) + py(c.y2)) / 2;
+        var hw = 11, hh = 11;   // 몸통(접점 막대 · 동그라미)만. 양옆 짧은 선은 가운데 높이라 글자와 안 만난다
+        bodies.push({ i: i, x1: cx - hw, x2: cx + hw, y1: cy - hh, y2: cy + hh });
+      });
+      var def = sp.def || {};
+      var name = tagInside(def) ? '' : String(def.tag || def.label || sp.dev);
+      if (!name) return;
+      var w = tagW(name), last = cells[cells.length - 1], first = cells[0];
+      if (p.d === 'v') {   // 세로 부품 글자는 늘 오른쪽 — 자리를 먼저 잡아 둔다
+        var lx = (px(last.x1) + px(last.x2)) / 2 + 16, ly = (py(last.y1) + py(last.y2)) / 2 + 4;
+        placed.push({ x1: lx, x2: lx + w, y1: ly - 9, y2: ly + 2 });
+        return;
+      }
+      items.push({ i: i, w: w, first: first, last: last, y: first.y1, x: first.x1 });
+    });
+    items.sort(function (a, b) { return a.y - b.y || a.x - b.x; });
+    items.forEach(function (it) {
+      var ax = (px(it.first.x1) + px(it.first.x2)) / 2, ay = py(it.first.y1) - 14;
+      var bx = (px(it.last.x1) + px(it.last.x2)) / 2, by = py(it.last.y1) + 26;
+      var up = { x1: ax - it.w / 2, x2: ax + it.w / 2, y1: ay - 9, y2: ay + 2 };
+      var dn = { x1: bx - it.w / 2, x2: bx + it.w / 2, y1: by - 9, y2: by + 2 };
+      function score(b2) {
+        var s = 0;
+        placed.forEach(function (q) { s += 3 * overlap(q, b2); });
+        bodies.forEach(function (q) { if (q.i !== it.i) s += overlap(q, b2); });
+        return s;
+      }
+      var su = score(up);
+      var useDn = su > 0 && score(dn) < su;
+      if (useDn) below[it.i] = true;
+      placed.push(useDn ? dn : up);
+    });
+    return below;
+  }
+
   // 조각을 놓는다. target = { kind: 'cell', x, y, dir: 'h' | 'v' }(선 한 칸) 또는 { kind: 'pt', x, y }(3상 부하)
   function placePart(d, devices, s, target, opts) {
     var sp = partSpan(s, devices);
@@ -379,7 +549,8 @@ var BTSeqDraw = (function () {
   // 점 하나에 닿은 것을 말로: 「가로 5 · 세로 3 · 선 2개 · 52C 코일」
   function describe(d, devices, x, y) {
     var out = ['가로 ' + (x + 1), '세로 ' + (y + 1)];
-    if (x === 0 && y < d.src.length) out.push('전원 단자 ' + d.src[y]);
+    var term = termAt(d, x, y);
+    if (term) out.push('전원 단자 ' + term.name);
     var wn = 0;
     d.wires.forEach(function (k) {
       var n = k.split(',').map(Number);
@@ -405,7 +576,7 @@ var BTSeqDraw = (function () {
     });
     // 선 네 칸만 만나는 점(조각 끝 · 단자 · 접속점 없음)은 이어지지 않고 건너간다
     var onlyWires = out.length === 3 && wn === 4 && (d.dots || []).indexOf(x + ',' + y) < 0;
-    if (onlyWires && !(x === 0 && y < d.src.length)) out.push('건너감(가로 · 세로 따로)');
+    if (onlyWires && !term) out.push('건너감(가로 · 세로 따로)');
     return out.join(' · ');
   }
 
@@ -594,9 +765,11 @@ var BTSeqDraw = (function () {
         parts.push(item);
       });
     }
-    drawing = clean(isObj(raw) ? raw.drawing : null, {
+    var rawD = isObj(raw) ? raw.drawing : null;
+    drawing = clean(rawD, {
       devices: devicesOf(parts).devices, pieces: allPieceNames(parts),
-      w: SIZES[size].w, h: SIZES[size].h, src: POWERS[power].src
+      w: SIZES[size].w, h: SIZES[size].h, src: POWERS[power].src,
+      v: isObj(rawD) ? undefined : 2   // 저장된 그림이 없으면 새 꼴(2), 저장된 그림은 그 꼴 그대로
     });
     return { power: power, size: size, parts: parts, drawing: drawing };
   }
@@ -608,7 +781,8 @@ var BTSeqDraw = (function () {
 
   var ops = {
     emptyDrawing: emptyDrawing, cleanDrawing: cleanDrawing, clean: clean,
-    toggleDot: toggleDot, addWire: addWire, placePart: placePart, erase: erase, pushUndo: pushUndo, popUndo: popUndo,
+    toggleDot: toggleDot, addWire: addWire, lWire: lWire, autoStop: autoStop, pickAt: pickAt, pickBox: pickBox, labelBelow: labelBelow, labelSides: labelSides,
+    termPoints: termPts, termPointsLocal: termPointsLocal, copyD: copyD, placePart: placePart, erase: erase, pushUndo: pushUndo, popUndo: popUndo,
     partSpan: partSpan, partCells: partCells, partPoints: partPoints, describe: describe, hints: hints,
     partTypes: function () { return typeTable().list; }, addPart: addPart, removePart: removePart, devicesOf: devicesOf,
     piecesOf: piecesOf, controlsOf: controlsOf, partLabel: partLabel, restoreWork: restoreWork,
@@ -670,6 +844,7 @@ var BTSeqDraw = (function () {
 
     // 조각
     var labels = [];
+    var sides = labelSides(d, devices);
     d.parts.forEach(function (p, pi) {
       var sp = partSpan(p.s, devices);
       if (!sp) return;
@@ -716,6 +891,9 @@ var BTSeqDraw = (function () {
       if (!ltext && !marks.length) return;
       if (p.d === 'v') {
         labels.push({ text: ltext, marks: marks, x: (px(last.x1) + px(last.x2)) / 2 + 16, y: (py(last.y1) + py(last.y2)) / 2 + 4, anchor: 'start' });
+      } else if (sides[pi]) {
+        // 위에 쓰면 다른 글자 · 부품과 겹치므로 부품(다극이면 맨 아래 극) 아래로 내린다(labelSides)
+        labels.push({ text: ltext, marks: marks, x: (px(last.x1) + px(last.x2)) / 2, y: (py(last.y1) + py(last.y2)) / 2 + 26, anchor: 'middle' });
       } else {
         labels.push({ text: ltext, marks: marks, x: (px(first.x1) + px(first.x2)) / 2, y: (py(first.y1) + py(first.y2)) / 2 - 14, anchor: 'middle', below: true });
       }
@@ -732,10 +910,12 @@ var BTSeqDraw = (function () {
     });
 
     // 전원 단자
-    d.src.forEach(function (name, i) {
-      var cls = live ? (name === 'N' ? 'nu' : 'ph') : '';
-      el('circle', { cx: px(0), cy: py(i), r: 6.5, 'class': 'sq-draw-term ' + cls }, g);
-      el('text', { x: px(0) - 14, y: py(i) + 4, 'text-anchor': 'end', 'class': 'sq-draw-termtxt' }, g, name);
+    var top = topTerms(d);
+    termPts(d).forEach(function (t) {
+      var cls = live ? (t.name === 'N' ? 'nu' : 'ph') : '';
+      el('circle', { cx: px(t.x), cy: py(t.y), r: 6.5, 'class': 'sq-draw-term ' + cls }, g);
+      if (top) el('text', { x: px(t.x), y: py(t.y) - 12, 'text-anchor': 'middle', 'class': 'sq-draw-termtxt' }, g, t.name);
+      else el('text', { x: px(t.x) - 14, y: py(t.y) + 4, 'text-anchor': 'end', 'class': 'sq-draw-termtxt' }, g, t.name);
     });
 
     // 전기 흐름(계산 결과에 flow 가 있고 「흐름 보기」가 켜져 있을 때만)
@@ -866,7 +1046,7 @@ var BTSeqDraw = (function () {
     }
   }
 
-  // 위에 얹는 것: 시작점 · 키보드 점 커서 · 마우스를 올린 자리
+  // 위에 얹는 것: 시작 고리 · 고른 것의 테두리 · 키보드 점 커서 · 마우스를 올린 자리
   function renderOverlay(g, d, o) {
     var el = U().el;
     var px = function (x) { return OX + x * STEP; };
@@ -879,6 +1059,7 @@ var BTSeqDraw = (function () {
         el('line', { x1: px(c.x1), y1: py(c.y1), x2: px(c.x2), y2: py(c.y2), 'class': 'sq-draw-hoverline' }, g);
       }
     }
+    if (o.pick) el('rect', { x: o.pick.x, y: o.pick.y, width: o.pick.w, height: o.pick.h, rx: 4, 'class': 'sq-draw-pick' }, g);
     if (o.start) el('circle', { cx: px(o.start[0]), cy: py(o.start[1]), r: 9, 'class': 'sq-draw-start' }, g);
     if (o.cursor && o.focused) {
       el('rect', { x: px(o.cursor.x) - 10, y: py(o.cursor.y) - 10, width: 20, height: 20, rx: 2, 'class': 'sq-draw-cursor' }, g);
@@ -886,17 +1067,22 @@ var BTSeqDraw = (function () {
   }
 
   // ───────── 화면: 그리기 판 ─────────
-  // cfg: { host, devices, env, envLabels, src, w, h, pieces, board, controls(배열 또는 그림을 받는 함수), tray(false 면 부품 상자를 만들지 않는다),
-  //        onUpdate(self) — 그림 · 고른 조각 · 도구 · 상태가 바뀔 때, onGrade(self) — 「채점」을 누를 때(있을 때만 단추가 나온다) }
+  // cfg: { host, devices, env, envLabels, src, w, h, v(그림 꼴 1 · 2), pieces, board, controls(배열 또는 그림을 받는 함수), tray(false 면 부품 상자를 만들지 않는다),
+  //        onUpdate(self) — 그림 · 고른 조각 · 상태가 바뀔 때, onGrade(self) — 「채점」을 누를 때(있을 때만 단추가 나온다) }
   function DrawBoard(cfg) {
     var u = U(), h = u.h, el = u.el;
     var self = {};
     var host = cfg.host;
     var devices = cfg.devices || {}, env = cfg.env || {}, envLabels = cfg.envLabels || {}, pieces = cfg.pieces || [];
     var readOnly = !!cfg.readOnly, busy = false;   // cleanNow 가 읽으므로 그림을 처음 정리하기 전에 둔다
-    var spec = { w: cfg.w || 16, h: cfg.h || 12, src: (cfg.src || ['R', 'N']).slice() };
+    var spec = { w: cfg.w || 16, h: cfg.h || 12, src: (cfg.src || ['R', 'N']).slice(), v: (cfg.v === 1 || cfg.v === 2) ? cfg.v : undefined };
+    if (!cfg.board && spec.v === undefined) spec.v = 2;   // 새 빈 판은 위쪽 꼴(net clean 은 그림이 없으면 1 을 주므로 여기서 정한다)
     var drawing = cleanNow(cfg.board || null);
-    var tool = 'wire', sel = null, mode = 'edit';
+    var sel = null, mode = 'edit';
+    var picked = null;   // 칸을 눌러 고른 것: { kind: 'cell', x, y, dir } | { kind: 'part', i }
+    var down = null;     // 누르고 있는 중: { id, cx, cy, moved, from, last, work, changed }
+    var suppressClick = false, clickTimer = 0;
+    var lastPointer = 'mouse';   // 마지막으로 누른 장치(mouse · touch · pen) — 오른쪽 클릭 지우기는 마우스일 때만
     var past = [], zoom = ZOOMS.indexOf(cfg.zoom) >= 0 ? cfg.zoom : 1, start = null, hover = null, cursor = { x: 0, y: 0 }, focused = false;
     var state = null, result = null, faults = [], tags = {}, probeN = 0, timerId = null, dead = false, flowOn = true;
     var refreshers = [];
@@ -904,7 +1090,7 @@ var BTSeqDraw = (function () {
     // 모범 그림 보기(readOnly)는 조각 목록이 없다 — 목록으로 거르지 않는다
     function pieceNames() { return readOnly ? undefined : pieces.map(function (p) { return isStr(p) ? p : p.s; }); }
     function cleanNow(raw) {
-      return clean(raw === undefined ? drawing : raw, { devices: devices, pieces: pieceNames(), w: spec.w, h: spec.h, src: spec.src });
+      return clean(raw === undefined ? drawing : raw, { devices: devices, pieces: pieceNames(), w: spec.w, h: spec.h, src: spec.src, v: spec.v });
     }
     function pieceOf(s) {
       for (var i = 0; i < pieces.length; i++) if ((isStr(pieces[i]) ? pieces[i] : pieces[i].s) === s) return pieces[i];
@@ -913,18 +1099,11 @@ var BTSeqDraw = (function () {
 
     // 틀
     var bar = h('div', 'sq-draw-tools', host);
-    var toolBtns = {};
-    [['wire', '선'], ['part', '부품'], ['erase', '지우기'], ['dot', '접속점']].forEach(function (t) {
-      var b = h('button', 'sq-draw-tool', bar, t[1]);
-      b.type = 'button';
-      b.addEventListener('click', function () { self.setTool(t[0]); });
-      toolBtns[t[0]] = b;
-    });
     var bUndo = h('button', 'sq-draw-tool', bar, '되돌리기'); bUndo.type = 'button';
     var bBig = h('button', 'sq-draw-tool', bar, '크게'); bBig.type = 'button';
     var zoomTxt = h('span', 'sq-draw-zl', bar);
     var bSmall = h('button', 'sq-draw-tool', bar, '작게'); bSmall.type = 'button';
-    var toolNote = h('p', 'sq-note', host);
+    var toolNote = h('p', 'sq-note sq-draw-note', host);
     self.trayEl = h('div', 'sq-myparts', host);
     var posEl = h('p', 'sq-draw-pos', host);
     posEl.setAttribute('role', 'status');
@@ -936,9 +1115,10 @@ var BTSeqDraw = (function () {
     var bRearm = h('button', 'b-btn', shortBand, '차단기 다시 올리기'); bRearm.type = 'button';
     var wrap = h('div', 'sq-boardwrap sq-draw-wrap', host);
     var svg = el('svg', { 'class': 'sq-svg sq-draw-svg', tabindex: '0', role: 'application' }, wrap);
-    svg.setAttribute('aria-label', '회로 그리기 판. 화살표로 점을 옮기고 Enter 로 누릅니다. 부품과 지우기 도구에서는 Shift 와 화살표로 칸을 누릅니다.');
+    svg.setAttribute('aria-label', MSG.boardLabel);
     var content = el('g', null, svg);
     var overlay = el('g', { 'class': 'sq-draw-overlay' }, svg);
+    var bDel = h('button', 'sq-draw-del', wrap, MSG.del); bDel.type = 'button'; bDel.hidden = true;   // 고른 것 옆에 뜨는 지우기 단추
     var legend = h('p', 'sq-draw-legend', host, '주황 선 = 전기가 와 있음 · 움직이는 점선 = 전기가 흐르는 길(전원 → 부하 → N)');
     legend.hidden = true;
     var btns = h('div', 'sq-btns', host);
@@ -973,13 +1153,35 @@ var BTSeqDraw = (function () {
       bSmall.disabled = zoom <= ZOOMS[0];
     }
     function liveDrawing() { return self._live || drawing; }
+    function shownDrawing() { return self._live || (down && down.work) || drawing; }   // 끌고 있는 동안은 작업용 사본을 보인다
     function paintContent() {
       applyZoom();
-      renderContent(svg, content, liveDrawing(), devices, { mode: mode, result: result, tags: tags, flow: flowOn });
+      renderContent(svg, content, shownDrawing(), devices, { mode: mode, result: result, tags: tags, flow: flowOn });
       paintOverlay();
     }
     function paintOverlay() {
-      renderOverlay(overlay, drawing, { hover: mode === 'edit' ? hover : null, start: mode === 'edit' && tool === 'wire' ? start : null, cursor: cursor, focused: focused });
+      if (picked && (mode !== 'edit' || (picked.kind === 'part' && !(picked.i < drawing.parts.length)))) picked = null;
+      var box = picked ? pickBox(drawing, devices, picked) : null;
+      renderOverlay(overlay, drawing, { hover: mode === 'edit' && !(down && down.moved) ? hover : null, start: mode === 'edit' && !sel ? start : null, pick: box, cursor: cursor, focused: focused });
+      placeDel(box);
+    }
+    // 지우기 단추는 고른 것의 오른쪽 위에(자리가 없으면 아래에). 판 틀(sq-draw-wrap) 안에서 움직이므로 판이 밀려도 같이 간다
+    function placeDel(box) {
+      if (!box) { bDel.hidden = true; return; }
+      bDel.hidden = false;
+      var k = (parseFloat(svg.getAttribute('width')) / baseW()) || zoom;
+      var bw = bDel.offsetWidth || 64, bh = bDel.offsetHeight || 30;
+      // SVG 요소에는 offsetLeft · offsetWidth 가 없다 — 판 틀 기준 자리는 화면 좌표 차이 + 밀린 만큼으로 구한다
+      var wr = wrap.getBoundingClientRect(), sr = svg.getBoundingClientRect();
+      var ox = sr.left - wr.left + wrap.scrollLeft - (wrap.clientLeft || 0);
+      var oy = sr.top - wr.top + wrap.scrollTop - (wrap.clientTop || 0);
+      var sw = sr.width || baseW() * k, sh = sr.height || baseH() * k;
+      var left = Math.max(0, Math.min((box.x + box.w) * k + 4, sw - bw));
+      var top = box.y * k - bh - 4;
+      if (top < 0) top = (box.y + box.h) * k + 4;
+      top = Math.max(0, Math.min(top, sh - bh));
+      bDel.style.left = Math.round((isFinite(ox) ? ox : 0) + left) + 'px';
+      bDel.style.top = Math.round((isFinite(oy) ? oy : 0) + top) + 'px';
     }
     function paintHints() {
       hintEl.textContent = '';
@@ -988,12 +1190,8 @@ var BTSeqDraw = (function () {
     }
     function paintTools() {
       var live = mode === 'live';
-      Object.keys(toolBtns).forEach(function (k) {
-        toolBtns[k].setAttribute('aria-pressed', tool === k ? 'true' : 'false');
-        toolBtns[k].disabled = live || busy;
-      });
       bUndo.disabled = live || busy || !past.length;
-      toolNote.textContent = live ? '' : MSG.tool[tool];
+      toolNote.textContent = live ? '' : (sel ? (selIsLoad3() ? MSG.notePart3 : MSG.notePart) : (coarse() ? MSG.noteWireTouch : MSG.noteWire));
     }
     function refreshAll() {
       paintContent(); paintTools(); paintHints();
@@ -1030,8 +1228,10 @@ var BTSeqDraw = (function () {
         h('span', null, b, pc.text);
         if (pc.sub) h('span', 'sq-pl', b, pc.sub);
         var placed = drawing.parts.some(function (p) { return p.s === pc.s; });
-        if (placed) h('span', 'sq-onboard', b, '판에 있음');
-        var on = sel === pc.s && tool === 'part';
+        // 「판에 있음」은 늘 만들고 없을 때만 숨긴다(있고 없고에 따라 단추 너비가 바뀌어 줄이 밀리지 않게)
+        var tagOn = h('span', 'sq-onboard' + (placed ? '' : ' is-off'), b, '판에 있음');
+        if (!placed) tagOn.setAttribute('aria-hidden', 'true');
+        var on = sel === pc.s;
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
         b.setAttribute('aria-label', label + ' ' + pc.text + (pc.sub ? ' ' + pc.sub : '') + (placed ? ' (판에 있음)' : '') + ' 고르기');
         b.disabled = mode === 'live' || busy;
@@ -1049,53 +1249,72 @@ var BTSeqDraw = (function () {
       }
       past = pushUndo(past, drawing);
       drawing = r.drawing;
+      picked = null;
       if (r.msg) judge.show('', '', r.msg); else if (judge.kind === 'warn') judge.clear();
       refreshAll();
       notify();
       return true;
     }
-    function wirePress(x, y) {
-      var p = [x, y];
-      if (!start) { start = p; paintOverlay(); return; }
-      if (start[0] === x && start[1] === y) { start = null; paintOverlay(); return; }
-      var r = addWire(drawing, start, p, devices);
-      if (r.msg && !r.changed) { judge.show('warn', '', r.msg); return; }
-      start = p;
-      commit(r);
-      paintOverlay();
-    }
     function partPress(target) {
       if (!sel) { judge.show('', '', MSG.needPick); return; }
-      commit(placePart(drawing, devices, sel, target, {}));
+      var was = sel, r = placePart(drawing, devices, sel, target, {});
+      if (r.changed) sel = null;   // 넣었으면 다시 선 긋기로
+      if (!commit(r)) sel = was;
     }
-    function erasePress(target) { commit(erase(drawing, devices, target)); }
     function selIsLoad3() { var sp = sel && partSpan(sel, devices); return !!sp && sp.kind === 'load3'; }
 
-    // 점을 눌렀을 때(마우스 · 키보드 Enter)
-    function pointPress(x, y, byKey) {
+    // 점을 눌렀을 때(움직이지 않고 뗀 것 · 키보드)
+    function pointTap(x, y) {
+      cursor = { x: x, y: y };
+      picked = null;
+      if (mode === 'live') { probe(x, y); return; }
+      if (frozen()) return;
+      var p = [x, y];
+      // 네 방향 선이 만나는 점은 늘 접속점 찍기 · 빼기(이어 긋던 중이어도 — 거기로 긋는 선은 이미 다 있다)
+      if (fourWires(drawing.wires, x, y)) { start = null; commit(toggleDot(drawing, x, y)); paintOverlay(); return; }
+      if (!start) {
+        start = p; paintOverlay(); return;
+      }
+      if (start[0] === x && start[1] === y) { start = null; paintOverlay(); return; }
+      var stop = autoStop(drawing, devices, p);   // 잇기 전 판에서 끝점에 이미 무엇이 있었나
+      commit(lWire(drawing, start, p, devices));
+      start = stop ? null : p;
+      paintOverlay();
+    }
+    // 키보드 Enter · Space
+    function activate(x, y) {
       cursor = { x: x, y: y };
       if (mode === 'live') { probe(x, y); return; }
       if (frozen()) return;
-      if (tool === 'wire') { wirePress(x, y); return; }
-      if (tool === 'dot') { commit(toggleDot(drawing, x, y)); return; }
-      if (tool === 'part') {
-        if (selIsLoad3()) { partPress({ kind: 'pt', x: x, y: y }); return; }
-        if (byKey) judge.show('', '', sel ? MSG.keyCell : MSG.needPick);
+      if (sel) {
+        if (selIsLoad3()) partPress({ kind: 'pt', x: x, y: y }); else judge.show('', '', MSG.keyCell);
         return;
       }
-      var before = drawing;
-      erasePress({ kind: 'pt', x: x, y: y });
-      if (drawing === before && byKey) judge.show('', '', MSG.keyErase);
+      pointTap(x, y);
     }
-    function cellPress(target) {
-      if (mode !== 'edit' || frozen()) return;
-      if (tool === 'part') {
-        if (selIsLoad3()) { judge.show('', '', MSG.load3Pt); return; }
-        partPress(target);
-      } else if (tool === 'erase') erasePress(target);
+    function pickText(p) {
+      if (p.kind === 'cell') return MSG.pickCell;
+      var q = drawing.parts[p.i], sp = q && partSpan(q.s, devices), def = sp && sp.def;
+      return MSG.pickPartHead + ((def && (def.tag || def.label)) || (sp && sp.dev) || '부품') + MSG.pickPartTail;
+    }
+    // 칸(선 · 부품)을 눌러 고른다. 빈 곳이면 고르기를 푼다
+    function pickTap(p) {
+      start = null;
+      picked = p;
+      if (p) posEl.textContent = pickText(p); else announce();
+      paintOverlay();
+    }
+    function doDelete() {
+      if (!picked || mode !== 'edit' || frozen()) return;
+      var p = picked;
+      picked = null;
+      commit(erase(drawing, devices, p));
+      paintOverlay();
+      announce();
+      try { svg.focus({ preventScroll: true }); } catch (e1) {}
     }
 
-    // ── 마우스 · 손가락 자리 찾기 ──
+    // ── 마우스 · 손가락 자리 찾기 (거리는 viewBox 기준 STEP=32 단위) ──
     function toBase(e) {
       var rc = svg.getBoundingClientRect();
       var k = rc.width / baseW() || 1;
@@ -1107,15 +1326,18 @@ var BTSeqDraw = (function () {
       if (Math.abs(b.x - (OX + gx * STEP)) > r || Math.abs(b.y - (OY + gy * STEP)) > r) return null;
       return { kind: 'pt', x: gx, y: gy };
     }
-    function nearCell(b) {
+    // 가장 가까운 칸. tight 이면 칸의 선에서 13 안쪽만(선이 있는 칸을 고를 때)
+    function nearCell(b, tight) {
       var fx = (b.x - OX) / STEP, fy = (b.y - OY) / STEP;
       var hx = Math.floor(fx), hy = Math.round(fy);
       var vx = Math.round(fx), vy = Math.floor(fy);
       var dh = Math.hypot(fx - (hx + 0.5), fy - hy), dv = Math.hypot(fx - vx, fy - (vy + 0.5));
       var c = dh <= dv ? { kind: 'cell', x: hx, y: hy, dir: 'h' } : { kind: 'cell', x: vx, y: vy, dir: 'v' };
-      return cellInBoard(drawing, cellFrom(c.x, c.y, c.dir)) ? c : null;
+      if (!cellInBoard(drawing, cellFrom(c.x, c.y, c.dir))) return null;
+      if (tight && (c.dir === 'h' ? Math.abs(fy - c.y) : Math.abs(fx - c.x)) * STEP > 13) return null;
+      return c;
     }
-    function load3Body(b) {   // 3상 부하 몸통 안을 눌렀는지(지우기용)
+    function load3Body(b) {   // 3상 부하 몸통 안을 눌렀는지
       for (var i = 0; i < drawing.parts.length; i++) {
         var p = drawing.parts[i], sp = partSpan(p.s, devices);
         if (!sp || sp.kind !== 'load3') continue;
@@ -1124,42 +1346,145 @@ var BTSeqDraw = (function () {
       }
       return null;
     }
-    function targetAt(b) {
-      if (mode === 'live') return nearPoint(b, 16);
-      if (tool === 'wire' || tool === 'dot') return nearPoint(b, 16);
-      if (tool === 'part') return selIsLoad3() ? nearPoint(b, 16) : nearCell(b);
-      return load3Body(b) || nearPoint(b, 9) && hasLoad3At(nearPoint(b, 9)) || nearCell(b);
+    function pickTarget(b) { return pickAt(drawing, devices, load3Body(b) || nearCell(b, true)); }
+    function focusSvg() { try { svg.focus({ preventScroll: true }); } catch (e1) {} }
+
+    // 짧게 눌렀다 뗀 것(탭). from = 누른 자리의 점(있으면)
+    function tapAt(b, from) {
+      if (mode === 'live') {
+        var lp = from ? { x: from[0], y: from[1] } : nearPoint(b, 16);
+        if (lp) { focusSvg(); pointTap(lp.x, lp.y); }
+        return;
+      }
+      if (frozen()) return;
+      focusSvg();
+      if (sel) {   // 고른 부품 넣기: 3상 부하는 점에, 그 밖은 칸에
+        var t = selIsLoad3() ? (nearPoint(b, 16) || nearCell(b)) : nearCell(b);
+        if (t) { if (t.kind === 'pt') cursor = { x: t.x, y: t.y }; partPress(t); }
+        return;
+      }
+      var pt = from ? { x: from[0], y: from[1] } : nearPoint(b, 12);
+      if (pt) { pointTap(pt.x, pt.y); announce(); return; }
+      pickTap(pickTarget(b));
     }
-    function hasLoad3At(pt) {
-      var t = null;
-      drawing.parts.forEach(function (p) {
-        var sp = partSpan(p.s, devices);
-        if (sp && sp.kind === 'load3' && p.y === pt.y && pt.x >= p.x && pt.x <= p.x + 2) t = pt;
-      });
-      return t;
+    function hoverAt(b) {
+      if (mode !== 'edit' || frozen()) return null;
+      if (sel) return selIsLoad3() ? nearPoint(b, 12) : nearCell(b);
+      var pt = nearPoint(b, 12);
+      if (pt) return pt;
+      var tg = load3Body(b) || nearCell(b, true);
+      var pk = pickAt(drawing, devices, tg);
+      return pk && tg.kind === 'cell' ? tg : null;
     }
-    svg.addEventListener('click', function (e) {
-      if (frozen() && mode !== 'live') return;
-      var t = targetAt(toBase(e));
-      if (!t) return;
-      try { svg.focus({ preventScroll: true }); } catch (e1) {}
-      if (mode === 'live' || tool === 'wire') pointPress(t.x, t.y, false);
-      else if (t.kind === 'part') erasePress(t);
-      else if (t.kind === 'pt') pointPress(t.x, t.y, false);
-      else cellPress(t);
+    function hkey(t) { return t ? t.kind + t.x + ',' + t.y + (t.dir || '') : ''; }
+    function cancelDown() {
+      if (down) clearTimeout(down.timer);
+      if (down && down.touch) hover = null;
+      down = null;
+    }
+
+    // 끌어서 선: 점에서 12 이내에서 누르면 시작. 움직일 때마다 가장 가까운 점(14 이내)까지 L자로 잇는다
+    function dragTo(b) {
+      var q = nearPoint(b, 14);
+      if (!q || (q.x === down.last[0] && q.y === down.last[1])) return;
+      down.moved = true;
+      var r = lWire(down.work || drawing, down.last, [q.x, q.y], devices);
+      if (r.changed) { down.work = r.drawing; down.changed = true; start = null; paintContent(); }
+      down.last = [q.x, q.y];
+    }
+    // 손가락은 점을 잠깐(HOLD_MS) 누르고 있다가 끌어야 선이 된다. 바로 밀면 페이지 스크롤(판 위를 지나 내려갈 수 있게)
+    svg.addEventListener('pointerdown', function (e) {
+      lastPointer = e.pointerType || 'mouse';   // 오른쪽 버튼도 장치는 기록한다(손가락 뒤 마우스 오른쪽 클릭)
+      if (e.button !== 0 || e.isPrimary === false) return;
+      if (mode === 'edit' && frozen()) return;
+      cancelDown();
+      var b = toBase(e), q = (mode === 'edit' && !sel) ? nearPoint(b, 12) : null;
+      var touch = e.pointerType === 'touch';
+      down = { id: e.pointerId, cx: e.clientX, cy: e.clientY, moved: false, from: q ? [q.x, q.y] : null, last: q ? [q.x, q.y] : null, work: null, changed: false,
+        touch: touch, armed: !touch, scroll: false, timer: 0 };
+      // 늘 붙잡는다 — 판 밖에서 떼어도 pointerup 이 와서 누름 상태가 남지 않게
+      try { svg.setPointerCapture(e.pointerId); } catch (e1) {}
+      if (q && touch) {
+        var d0 = down;
+        d0.timer = setTimeout(function () {
+          if (down !== d0 || d0.moved || d0.scroll) return;
+          d0.armed = true;
+          hover = { kind: 'pt', x: q.x, y: q.y };   // 잡혔다는 표시(점 테두리)
+          paintOverlay();
+        }, HOLD_MS);
+      }
     });
     svg.addEventListener('pointermove', function (e) {
+      if (down && e.pointerId === down.id) {
+        if (!down.moved && Math.hypot(e.clientX - down.cx, e.clientY - down.cy) > 8) down.moved = true;
+        if (down.from && !down.armed) {   // 손가락: 잡히기 전에 움직였으면 화면 밀기 — 선은 긋지 않는다
+          if (down.moved) { down.scroll = true; clearTimeout(down.timer); }
+          return;
+        }
+        if (down.from && !down.scroll) dragTo(toBase(e));
+        return;
+      }
       if (e.pointerType && e.pointerType !== 'mouse') return;
-      var t = mode === 'edit' && !frozen() ? targetAt(toBase(e)) : null;
-      var key = t ? (t.kind + t.x + ',' + t.y + (t.dir || '') + (t.i == null ? '' : '#' + t.i)) : '';
-      var old = hover ? (hover.kind + hover.x + ',' + hover.y + (hover.dir || '') + (hover.i == null ? '' : '#' + hover.i)) : '';
-      if (key === old) return;
-      hover = (t && t.kind !== 'part') ? t : null;
+      var t = hoverAt(toBase(e));
+      if (hkey(t) === hkey(hover)) return;
+      hover = t;
       paintOverlay();
     });
+    svg.addEventListener('pointerup', function (e) {
+      if (!down || e.pointerId !== down.id) return;
+      var d = down;
+      cancelDown();
+      try { svg.releasePointerCapture(e.pointerId); } catch (e1) {}
+      suppressClick = true;   // 이어서 오는 click 은 여기서 이미 처리했다
+      clearTimeout(clickTimer);   // 앞 타이머가 이번 것을 일찍 풀지 않게
+      clickTimer = setTimeout(function () { suppressClick = false; }, 500);
+      if (d.changed) {
+        if (!commit({ drawing: d.work, changed: true, msg: '' })) paintContent();
+        announce();
+        return;
+      }
+      if (d.moved) { paintContent(); return; }
+      tapAt(toBase(e), d.from);
+    });
+    svg.addEventListener('pointercancel', function (e) {
+      if (!down || e.pointerId !== down.id) return;
+      cancelDown();
+      paintContent();   // 끌던 작업용 사본은 버린다
+    });
+    svg.addEventListener('lostpointercapture', function (e) {
+      // 판 안 도형이 잃은 것(손가락의 저절로 붙잡기가 판으로 옮겨 올 때)은 거품으로 올라오므로 판 자신 것만 본다
+      if (e.target !== svg) return;
+      if (down && e.pointerId === down.id && !down.changed) { cancelDown(); paintOverlay(); }
+    });
+    // 사람이 아닌 장치(화면 읽기 프로그램 등)가 보낸 click 은 pointerup 없이 오므로 여기서 받는다
+    svg.addEventListener('click', function (e) {
+      if (suppressClick) { suppressClick = false; return; }
+      if (!e.clientX && !e.clientY) return;
+      tapAt(toBase(e), null);
+    });
+    svg.addEventListener('contextmenu', function (e) {
+      // 손가락 길게 누르기 · 메뉴 키(Shift+F10)는 지우지 않는다. 손가락이면 브라우저 메뉴도 막아 끌던 선이 끊기지 않게
+      var touchy = (e.pointerType || lastPointer) !== 'mouse';   // 이 이벤트가 장치를 알려 주면 그것을 먼저
+      if (touchy) { e.preventDefault(); return; }
+      if (e.button !== 2 && !e.ctrlKey) return;
+      if (mode !== 'edit' || frozen()) return;
+      var pk = pickTarget(toBase(e));
+      if (!pk) return;
+      e.preventDefault();
+      cancelDown();
+      commit(erase(drawing, devices, pk));
+    });
+    // 손가락: 점에서 잡힌(잠깐 누른) 뒤의 움직임만 판이 받는다. 그 밖의 밀기는 막지 않아 페이지가 스크롤된다.
+    // pointermove 가 같은 움직임의 touchmove 보다 먼저 와서 armed · scroll 이 이미 정해져 있다
+    svg.addEventListener('touchmove', function (e) {
+      if (!down || !down.from) return;   // 펜도 touch 이벤트를 보내는 기기가 있다(펜은 바로 잡힘)
+      if (e.touches.length > 1) { cancelDown(); paintContent(); return; }   // 두 손가락(확대)은 판이 안 받는다
+      if (down.armed && !down.scroll && e.cancelable) e.preventDefault();
+    }, { passive: false });
     svg.addEventListener('pointerleave', function () { if (hover) { hover = null; paintOverlay(); } });
     svg.addEventListener('focus', function () { focused = true; paintOverlay(); announce(); });
     svg.addEventListener('blur', function () { focused = false; paintOverlay(); });
+    bDel.addEventListener('click', doDelete);
 
     // ── 키보드 ──
     function announce() { posEl.textContent = describe(liveDrawing(), devices, cursor.x, cursor.y); }
@@ -1185,16 +1510,28 @@ var BTSeqDraw = (function () {
       else if (k === 'ArrowUp') dy = -1; else if (k === 'ArrowDown') dy = 1;
       if (dx || dy) {
         e.preventDefault();
-        if (e.shiftKey && mode === 'edit' && !frozen() && (tool === 'part' || tool === 'erase')) {
+        if (e.shiftKey && mode === 'edit' && !frozen()) {   // Shift + 화살표: 그 칸에 부품 넣기(고른 부품이 있을 때) · 그 칸 고르기
           var c = dx > 0 ? { x: cursor.x, y: cursor.y, dir: 'h' } : dx < 0 ? { x: cursor.x - 1, y: cursor.y, dir: 'h' }
             : dy > 0 ? { x: cursor.x, y: cursor.y, dir: 'v' } : { x: cursor.x, y: cursor.y - 1, dir: 'v' };
-          if (cellInBoard(drawing, cellFrom(c.x, c.y, c.dir))) cellPress({ kind: 'cell', x: c.x, y: c.y, dir: c.dir });
-          announce();
+          if (cellInBoard(drawing, cellFrom(c.x, c.y, c.dir))) {
+            var target = { kind: 'cell', x: c.x, y: c.y, dir: c.dir };
+            if (sel) {
+              if (selIsLoad3()) judge.show('', '', MSG.load3Pt); else partPress(target);
+              announce();
+            } else pickTap(pickAt(drawing, devices, target));
+          }
         } else moveCursor(dx, dy);
         return;
       }
-      if (k === 'Enter' || k === ' ' || k === 'Spacebar') { e.preventDefault(); pointPress(cursor.x, cursor.y, true); announce(); return; }
-      if (k === 'Escape' && start) { start = null; paintOverlay(); }
+      if (k === 'Enter' || k === ' ' || k === 'Spacebar') { e.preventDefault(); activate(cursor.x, cursor.y); announce(); return; }
+      if ((k === 'Delete' || k === 'Backspace') && picked && !down) { e.preventDefault(); doDelete(); return; }
+      if (k === 'Escape') {
+        if (down) { cancelDown(); paintContent(); announce(); return; }   // 끌던 선은 버린다
+        var had = !!(start || picked || sel);
+        start = null; picked = null;
+        if (sel) self.setSel(null); else paintOverlay();
+        if (had) announce();
+      }
     });
 
     // ── 돌려 보기 ──
@@ -1347,7 +1684,7 @@ var BTSeqDraw = (function () {
       bFix.hidden = next !== 'live';
       ctrlEl.hidden = next !== 'live';
       if (next !== 'live') { shortBand.hidden = true; legend.hidden = true; bFlow.hidden = true; }
-      start = null; hover = null;
+      start = null; hover = null; picked = null; cancelDown();
       refreshAll();
       notify();
     }
@@ -1408,8 +1745,9 @@ var BTSeqDraw = (function () {
       var r = popUndo(past);
       if (!r || mode !== 'edit') return;
       past = r.past;
+      if (r.drawing && (r.drawing.v === 1 || r.drawing.v === 2)) spec.v = r.drawing.v;   // 비우기 전 옛 꼴 그림으로 돌아가면 꼴도 같이
       drawing = cleanNow(r.drawing);
-      start = null;
+      start = null; picked = null; cancelDown();
       judge.clear();
       refreshAll();
       notify();
@@ -1423,28 +1761,21 @@ var BTSeqDraw = (function () {
     self.getDrawing = function () { return drawing; };
     self.getCleanDrawing = function () { return cleanNow(); };
     self.getSel = function () { return sel; };
-    self.getTool = function () { return tool; };
+    self.getTool = function () { return sel ? 'part' : 'wire'; };   // 바깥 호환용: 도구 단추는 없어졌다
     self.getMode = function () { return mode; };
     self.setSel = function (s) {
       sel = s || null;
-      if (sel) tool = 'part';
-      start = null;
+      start = null; picked = null; cancelDown();
       judge.clear();
       refreshAll();
       notify();
     };
-    self.setTool = function (t) {
-      if (mode === 'live' || !MSG.tool[t]) return;
-      tool = t;
-      start = null;
-      judge.clear();
-      refreshAll();
-      notify();
-    };
+    self.setTool = function () { /* 바깥 호환용: 도구 단추는 없어졌다 */ };
     self.setDrawing = function (raw) {
       stopLive(); self._live = null; result = null; state = null; tags = {};
+      if (!raw) spec.v = 2;   // 빈 판으로 바꾸면 새 꼴(빌더 「모두 치우기」도 「판 비우기」와 같게)
       drawing = cleanNow(raw);
-      past = []; start = null;
+      past = []; start = null; picked = null; cancelDown();
       judge.clear();
       if (mode === 'live') setMode('edit'); else refreshAll();
       notify();
@@ -1453,19 +1784,22 @@ var BTSeqDraw = (function () {
       if (mode === 'live') backToEdit();
       if (!drawing.wires.length && !drawing.parts.length) return;
       past = pushUndo(past, drawing);
-      drawing = emptyDrawing(drawing.w, drawing.h, drawing.src);
-      start = null;
+      // 비운 판은 지킬 그림이 없으므로 새 꼴(2). 빌더에서 옛 그림(1)을 열었다가 비워도 단자가 위로 간다
+      spec.v = 2;
+      drawing = emptyDrawing(drawing.w, drawing.h, drawing.src, 2);
+      start = null; picked = null; cancelDown();
       judge.clear();
       refreshAll();
       notify();
     };
-    self.configure = function (o) {   // 판 크기 · 전원 단자를 바꾸면 그림은 비워진다
+    self.configure = function (o) {   // 판 크기 · 전원 단자를 바꾸면 그림은 비워진다. 꼴 v 는 새 꼴(2) — o.v 로 옛 그림(1)을 열 때만 1
       if (mode === 'live') backToEdit();
       if (o.w) spec.w = o.w;
       if (o.h) spec.h = o.h;
       if (o.src) spec.src = o.src.slice();
-      drawing = emptyDrawing(spec.w, spec.h, spec.src);
-      past = []; start = null; cursor = { x: 0, y: 0 };
+      spec.v = (o.v === 1 || o.v === 2) ? o.v : 2;
+      drawing = emptyDrawing(spec.w, spec.h, spec.src, spec.v);
+      past = []; start = null; picked = null; cancelDown(); cursor = { x: 0, y: 0 };
       judge.clear();
       refreshAll();
       notify();
@@ -1484,6 +1818,7 @@ var BTSeqDraw = (function () {
       if (nd.parts.length === drawing.parts.length) return;
       past = pushUndo(past, drawing);
       drawing = nd;
+      picked = null;
       refreshAll();
       notify();
     };
@@ -1652,7 +1987,7 @@ var BTSeqDraw = (function () {
 
     var fb = DrawBoard({
       host: fbHost, devices: devs().devices, env: devs().env, envLabels: devs().envLabels,
-      src: POWERS[power].src, w: SIZES[size].w, h: SIZES[size].h, pieces: piecesAll(), board: work0.drawing, tray: false,
+      src: POWERS[power].src, w: SIZES[size].w, h: SIZES[size].h, v: work0.drawing.v, pieces: piecesAll(), board: work0.drawing, tray: false,
       controls: function (cd) { return controlsOf(parts, cd); },
       onUpdate: function (self) {
         renderMine(self.getMode() === 'live');
@@ -1752,7 +2087,7 @@ var BTSeqDraw = (function () {
       selPower.value = power; selSize.value = size;
       fb.setSel(null);
       fb.update({ devices: devs().devices, env: devs().env, envLabels: devs().envLabels, pieces: piecesAll() });
-      fb.configure({ w: SIZES[size].w, h: SIZES[size].h, src: POWERS[power].src });
+      fb.configure({ w: SIZES[size].w, h: SIZES[size].h, src: POWERS[power].src, v: w.drawing.v });   // 저장한 그림의 꼴(v)이 그대로 오가게
       fb.setDrawing(w.drawing);
       nameIn.value = e.name;
       persistWork();
@@ -1893,7 +2228,7 @@ var BTSeqDraw = (function () {
     };
   }
   function pieceNamesOf(pieces) { return (pieces || []).map(function (p) { return isStr(p) ? p : p.s; }); }
-  function cfgOpts(c) { return { devices: c.devices, pieces: pieceNamesOf(c.pieces), w: c.w, h: c.h, src: c.src }; }
+  function cfgOpts(c) { return { devices: c.devices, pieces: pieceNamesOf(c.pieces), w: c.w, h: c.h, src: c.src, v: c.v }; }
 
   // ───────── 기초 과제 8개 자유 형식 ─────────
   function basicDraw(host, opts) {
@@ -1972,10 +2307,10 @@ var BTSeqDraw = (function () {
       goal.textContent = m.goal;
       note.textContent = '';
       boardHost.textContent = '';
-      var key = 'bt-seq-draw-basic-' + m.id;
+      var key = 'bt-seq-draw2-basic-' + m.id;   // 2 = 위쪽 꼴(v 2). 옛 키(bt-seq-draw-basic-)의 그림은 읽지도 지우지도 않는다
       var save = boardSaver(key, note);
       board = DrawBoard({
-        host: boardHost, devices: cfg.devices, env: cfg.env, envLabels: cfg.envLabels, src: cfg.src, w: cfg.w, h: cfg.h,
+        host: boardHost, devices: cfg.devices, env: cfg.env, envLabels: cfg.envLabels, src: cfg.src, w: cfg.w, h: cfg.h, v: cfg.v,
         pieces: cfg.pieces, controls: cfg.controls || [],
         board: parseBoard(lsGet(key), cfgOpts(cfg)),
         onUpdate: function (self) { save(self.getDrawing()); },
@@ -2014,18 +2349,19 @@ var BTSeqDraw = (function () {
     host.textContent = '';
 
     h('p', 'sq-goal', host, eq.build.goal);
-    if (eq.build.rules && eq.build.rules.length) {
+    var rules = eq.build.drawRules || eq.build.rules;
+    if (rules && rules.length) {
       var ul = h('ul', 'sq-rules', host);
-      eq.build.rules.forEach(function (t) { h('li', null, ul, t); });
+      rules.forEach(function (t) { h('li', null, ul, t); });
     }
     var boardHost = h('div', null, host);
     var note = h('p', 'sq-note', host);
     var modelHost = h('div', null, host);
 
-    var key = 'bt-seq-draw-equip-' + eq.id;
+    var key = 'bt-seq-draw2-equip-' + eq.id;   // 2 = 위쪽 꼴(v 2). 옛 키의 그림은 읽지도 지우지도 않는다
     var save = boardSaver(key, note);
     var board = DrawBoard({
-      host: boardHost, devices: cfg.devices, env: cfg.env, envLabels: cfg.envLabels, src: cfg.src, w: cfg.w, h: cfg.h,
+      host: boardHost, devices: cfg.devices, env: cfg.env, envLabels: cfg.envLabels, src: cfg.src, w: cfg.w, h: cfg.h, v: cfg.v,
       pieces: cfg.pieces, controls: cfg.controls || [],
       board: parseBoard(lsGet(key), cfgOpts(cfg)),
       onUpdate: function (self) { save(self.getDrawing()); },

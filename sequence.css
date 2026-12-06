@@ -132,11 +132,12 @@
 .sq-pieces { display: flex; flex-wrap: wrap; gap: 6px; }
 .sq-piece { font: inherit; font-size: .84rem; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; color: var(--ink); cursor: pointer; transition: border-color .15s, background-color .15s; }
 .sq-piece:hover:not(:disabled) { border-color: var(--accent); }
-.sq-piece[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-tint); font-weight: 700; }
+.sq-piece[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-tint); box-shadow: inset 0 0 0 1px var(--accent); }   /* 굵은 글씨로 바꾸면 단추가 넓어져 줄이 밀리므로 테두리만 두껍게 */
 .sq-piece:disabled { opacity: .5; cursor: default; }
 .sq-piece svg { display: block; width: 44px; height: 24px; }
 .sq-piece .sq-pl { font-size: .76rem; color: var(--muted); }
 .sq-onboard { font-size: .76rem; font-weight: 700; color: var(--ok); }
+.sq-onboard.is-off { visibility: hidden; }   /* 판에 없으면 숨기되 자리는 둔다(단추 너비가 바뀌어 줄이 밀리지 않게) */
 .sq-emptyline { font-size: .9rem; color: var(--muted); margin: 8px 0; }
 
 /* 접어 둔 상자 */
@@ -183,14 +184,22 @@
 .sq-draw-tool:hover:not(:disabled) { border-color: var(--accent); }
 .sq-draw-tool[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-tint); font-weight: 700; }
 .sq-draw-tool:disabled { opacity: .5; cursor: default; }
-.sq-draw-tools .sq-draw-tool:nth-of-type(5) { margin-left: 10px; }
-.sq-draw-tools .sq-draw-tool:nth-of-type(6) { margin-left: 10px; }
+.sq-draw-tools .sq-draw-tool:nth-of-type(2) { margin-left: 10px; }
 .sq-draw-zl { font-size: .84rem; color: var(--ink-2); min-width: 3.2em; text-align: center; font-variant-numeric: tabular-nums; }
-.sq-draw-pos { font-size: .84rem; color: var(--ink-2); margin: 4px 0; min-height: 1.3em; }
+/* 판 위의 글(안내문 · 읽어 주는 줄)은 높이를 미리 잡아 그리는 도중에 판이 위아래로 움찔하지 않게 한다(좁은 화면은 안내문이 더 길게 접힌다) */
+.sq-draw-note { min-height: 3.4em; }
+.sq-draw-pos { font-size: .84rem; color: var(--ink-2); margin: 4px 0; min-height: 3.2em; }
+@media (max-width: 760px) { .sq-draw-note { min-height: 5.2em; } }
+@media (max-width: 480px) { .sq-draw-note { min-height: 6.6em; } }
 .sq-draw-short { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; border: 1px solid var(--bad); background: var(--bad-tint); color: #7f1d1d; font-weight: 700; padding: 8px 14px; border-radius: var(--radius-box); margin: 8px 0; }
 
-.sq-draw-wrap { padding: 6px; }
-.sq-draw-svg { touch-action: manipulation; cursor: crosshair; }
+.sq-draw-wrap { padding: 6px; position: relative; }
+.sq-draw-del { position: absolute; z-index: 2; font: inherit; font-size: .88rem; font-weight: 700; padding: 5px 12px; border: 1px solid var(--accent); border-radius: var(--radius); background: #fff; color: var(--accent-text); cursor: pointer; transition: background-color .15s; }
+.sq-draw-del:hover { background: var(--accent-tint); }
+.sq-draw-svg { touch-action: manipulation; cursor: crosshair; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }   /* 길게 눌러도 글자 고르기 · 메뉴가 안 뜨게 */
+/* 판 안 도형은 누름을 받지 않는다(자리는 좌표로 찾음). 손가락이 단자 · 선 위에서 시작하면 그 도형이 끌기 중에 다시 그려져
+   문서에서 떨어지고, 그 뒤 touchmove 가 판까지 안 와서 스크롤을 막지 못하던 것을 막는다 */
+.sq-draw-svg > g { pointer-events: none; }
 .sq-draw-svg:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .sq-draw-dot { fill: var(--line); }
 .sq-draw-w { stroke: var(--ink-2); stroke-width: 2.5; fill: none; stroke-linecap: round; transition: stroke .15s, stroke-width .15s; }
@@ -220,6 +229,7 @@
 .sq-draw-hover { fill: none; stroke: var(--ink-2); stroke-width: 1.5; }
 .sq-draw-hoverline { stroke: var(--accent); stroke-width: 6; opacity: .35; stroke-linecap: round; }
 .sq-draw-start { fill: none; stroke: var(--accent); stroke-width: 3; }
+.sq-draw-pick { fill: none; stroke: var(--accent); stroke-width: 3; }
 .sq-draw-cursor { fill: none; stroke: var(--accent); stroke-width: 3; }
 .sq-draw-legend { font-size: .84rem; color: var(--ink-2); margin: 4px 0; }
 /* 전기 흐름(그리기 판 · 칸 판 같이 씀): 진한 밑줄 + 흰 윗줄 점선이 흐르는 쪽으로 움직인다. 주황 선 · 검은 선 · 빈 바탕 어디서나 보이게 */

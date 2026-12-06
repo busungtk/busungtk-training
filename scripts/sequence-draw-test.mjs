@@ -170,7 +170,10 @@ t('정리: BTSeqNet 이 없을 때 clean 은 같은 규칙으로 정리', same(o
 // (자) 말로 읽어 주기 · 안내
 let desc = place(wire(E(), [1, 0], [1, 2]).drawing, 'load:MC1', CELL(1, 1, 'v')).drawing;
 t('읽기: 가로 · 세로 · 선 · 부품', ops.describe(desc, DEVS, 1, 1) === '가로 2 · 세로 2 · 선 1개 · MC1 코일' && ops.describe(desc, DEVS, 1, 0).indexOf('선 1개') > 0);
-t('읽기: 전원 단자 점', ops.describe(E(), DEVS, 0, 1) === '가로 1 · 세로 2 · 전원 단자 N');
+// 그림 꼴 v: 1 = 옛 꼴(전원 단자 왼쪽 세로), 2 = 위쪽 꼴(단상이면 R 왼쪽 위 · N 오른쪽 위). emptyDrawing 은 v 를 안 주면 2 라서 옛 꼴은 4번째 값 1 로 만든다
+const E1 = () => ops.emptyDrawing(8, 6, ['R', 'N'], 1);
+t('읽기: 전원 단자 점(옛 꼴 v 1: 왼쪽 세로)', ops.describe(E1(), DEVS, 0, 1) === '가로 1 · 세로 2 · 전원 단자 N');
+t('읽기: 전원 단자 점(위쪽 꼴 v 2: R 왼쪽 위 · N 오른쪽 위)', ops.describe(E(), DEVS, 0, 0) === '가로 1 · 세로 1 · 전원 단자 R' && ops.describe(E(), DEVS, 7, 0) === '가로 8 · 세로 1 · 전원 단자 N' && ops.describe(E(), DEVS, 0, 1) === '가로 1 · 세로 2');
 t('읽기: 3상 부하 U', ops.describe(m3, DEVS, 1, 1).indexOf('3상 모터 1 U') > 0);
 t('안내: 접점만 놓고 코일을 안 놓으면 알려 줌', ops.hints(place(E(), 'MC1:a', CELL(1, 1, 'h')).drawing, DEVS).length === 1 && ops.hints(desc, DEVS).length === 0);
 
@@ -218,7 +221,7 @@ t('빌더: 전원 3가지 · 판 크기 2가지', Object.keys(ops.powers).length
 // (타) 계산 쪽 파일이 이미 있으면 맞물려 본다 — 램프 한 개
 try {
   const N = require('../sequence-net.js');
-  let lamp = ops.emptyDrawing(8, 6, ['R', 'N']);
+  let lamp = ops.emptyDrawing(8, 6, ['R', 'N'], 1);
   lamp = wire(lamp, [0, 0], [1, 0]).drawing;
   lamp = wire(lamp, [0, 1], [1, 1]).drawing;
   lamp = wire(lamp, [1, 0], [3, 0]).drawing;
@@ -230,6 +233,15 @@ try {
   const st = N.initState(devs, {});
   const rs = N.settle(cleaned, devs, st, []);
   t('맞물림: 그린 램프 회로가 BTSeqNet 에서 켜짐', rs.on.GL1 === true && rs.points['0,0'] === 'R' && rs.points['0,1'] === 'N');
+  // 위쪽 꼴(v 2): R (0,0) · N (7,0) 에서 램프까지 L자로 잇는다
+  let top = ops.emptyDrawing(8, 6, ['R', 'N']);
+  top = ops.lWire(top, [0, 0], [3, 2], devs).drawing;      // 가로 먼저(3 >= 2): (0,0)→(3,0)→(3,2)
+  top = ops.lWire(top, [7, 0], [4, 3], devs).drawing;      // 가로 먼저(3 >= 3): (7,0)→(4,0)→(4,3)
+  top = place(ops.lWire(top, [3, 2], [3, 3], devs).drawing, 'load:GL1', CELL(3, 2, 'v')).drawing;
+  top = ops.lWire(top, [3, 3], [4, 3], devs).drawing;
+  const rt = N.settle(ops.clean(top, { devices: devs, w: 8, h: 6, src: ['R', 'N'] }), devs, N.initState(devs, {}), []);
+  t('맞물림: 위쪽 꼴(v 2) 램프 회로 — R 은 왼쪽 위, N 은 오른쪽 위에서 와서 켜짐', top.v === 2 && rt.points['0,0'] === 'R' && rt.points['7,0'] === 'N' && rt.on.GL1 === true);
+  t('맞물림: BTSeqNet.termPoints 와 같은 자리(v 1 · v 2 · 삼상)', [E1(), E(), ops.emptyDrawing(8, 6, ['R', 'S', 'T'], 2), ops.emptyDrawing(8, 6, ['R', 'S', 'T', 'N'], 1)].every((dd) => same(N.termPoints(dd), ops.termPointsLocal(dd))));
 } catch (e) {
   console.log('건너뜀 BTSeqNet 맞물림(' + (e && e.message) + ')');
 }
@@ -293,7 +305,8 @@ t('단계: 깨진 값(글자 · 음수 · 단계 수보다 큼)은 바로잡음'
   t('저장 판: 깨진 글자 · 없음은 빈 판(크기 · 전원은 단계 설정대로)', same(ops.parseBoard('{oops', o), emptyLike(o)) && same(ops.parseBoard(null, o), emptyLike(o)));
   t('저장 판: 정리한 판을 다시 정리해도 같음', same(ops.parseBoard(JSON.stringify(pb), o), pb));
 }
-function emptyLike(o) { return ops.emptyDrawing(o.w, o.h, o.src); }
+// 저장된 그림이 없을 때 parseBoard 는 BTSeqNet.clean 과 같은 규칙(그림이 없으면 v 1)을 따른다 — 새 판의 v 2 는 DrawBoard 가 정한다
+function emptyLike(o) { return ops.emptyDrawing(o.w, o.h, o.src, 1); }
 
 // 시간으로 끊어 돌린 결과 = runTable 의 결과(엔진의 tableRunner · 청솔 3단계, 모범 판과 빈 판)
 {
@@ -350,6 +363,121 @@ try {
 } catch (e) {
   console.log('건너뜀 그림 자료 맞물림(' + (e && e.message) + ')');
 }
+
+// (너) 도구 단추 없는 조작 — 순수 함수: L자 선 · 자동 멈춤 · 칸 고르기 · 단자 자리 · 그림 꼴 v · 글자 내리기
+// L자로 잇기: 같은 줄이면 곧게, 아니면 움직임이 큰 축 먼저(같으면 가로 먼저)
+r = ops.lWire(E(), [1, 1], [4, 1], DEVS);
+t('L자: 같은 가로줄이면 곧게 잇는다', r.changed && same(r.drawing.wires, ['1,1,2,1', '2,1,3,1', '3,1,4,1']));
+r = ops.lWire(E(), [1, 1], [3, 2], DEVS);
+t('L자: 가로가 더 크면 가로 먼저 꺾어 세로로(두 다리 세 칸)', r.changed && same(r.drawing.wires, ['1,1,2,1', '2,1,3,1', '3,1,3,2']));
+r = ops.lWire(E(), [1, 1], [2, 4], DEVS);
+t('L자: 세로가 더 크면 세로 먼저', r.changed && same(r.drawing.wires, ['1,1,1,2', '1,2,1,3', '1,3,1,4', '1,4,2,4']));
+r = ops.lWire(E(), [1, 1], [3, 3], DEVS);
+t('L자: 가로 · 세로가 같으면 가로 먼저', r.changed && r.drawing.wires.indexOf('1,1,2,1') >= 0 && r.drawing.wires.indexOf('3,1,3,2') >= 0 && r.drawing.wires.length === 4);
+r = ops.lWire(E(), [3, 3], [1, 1], DEVS);
+t('L자: 오른쪽 아래에서 왼쪽 위로 끌어도 같은 규칙(가로 먼저 꺾음)', r.changed && same(r.drawing.wires.slice().sort(), ['1,1,1,2', '1,2,1,3', '2,3,3,3', '1,3,2,3'].sort()));
+r = ops.lWire(E(), [1, 1], [1, 1], DEVS);
+t('L자: 같은 점이면 바뀐 것 없음', !r.changed);
+let lbase = ops.lWire(E(), [1, 1], [3, 2], DEVS).drawing;
+r = ops.lWire(lbase, [1, 1], [3, 2], DEVS);
+t('L자: 이미 있는 선을 다시 따라 끌면 바뀐 것 없음', !r.changed && same(r.drawing, lbase));
+r = ops.lWire(E(), [1, 1], [9, 3], DEVS);
+t('L자: 판 밖 점이 끼면 바뀐 것 없음', !r.changed);
+let lpart = place(wire(E(), [1, 1], [4, 1]).drawing, 'SW1:a', CELL(2, 1, 'h')).drawing;
+r = ops.lWire(lpart, [1, 1], [3, 2], DEVS);
+t('L자: 부품이 있는 칸은 건너뛰고 나머지 칸만 놓는다', r.changed && r.drawing.wires.indexOf('2,1,3,1') < 0 && r.drawing.wires.indexOf('3,1,3,2') >= 0 && r.drawing.parts.length === 1);
+t('L자: 원본 그림은 바뀌지 않음', same(E().wires, []) && lbase !== E());
+
+// 점을 하나씩 눌러 잇다가 멈추는 판정(잇기 전 판 기준)
+let sx = wire(E(), [2, 1], [2, 3]).drawing;
+t('멈춤: 선이 이미 있는 점', ops.autoStop(sx, DEVS, [2, 2]) === true && ops.autoStop(sx, DEVS, [2, 1]) === true);
+t('멈춤: 빈 점은 계속(새 시작 고리)', ops.autoStop(sx, DEVS, [4, 4]) === false);
+t('멈춤: 전원 단자(위쪽 꼴 R · N)', ops.autoStop(E(), DEVS, [0, 0]) === true && ops.autoStop(E(), DEVS, [7, 0]) === true && ops.autoStop(E(), DEVS, [0, 1]) === false);
+t('멈춤: 전원 단자(옛 꼴은 왼쪽 세로)', ops.autoStop(E1(), DEVS, [0, 1]) === true && ops.autoStop(E1(), DEVS, [7, 0]) === false);
+let sp1 = place(E(), 'SW1:a', CELL(3, 3, 'h')).drawing;
+t('멈춤: 부품의 끝(칸 양쪽 점)', ops.autoStop(sp1, DEVS, [3, 3]) === true && ops.autoStop(sp1, DEVS, [4, 3]) === true && ops.autoStop(sp1, DEVS, [5, 3]) === false);
+let sp3 = place(E(), 'load3:M31', PT(1, 4)).drawing;
+t('멈춤: 3상 부하의 U · V · W 점', ops.autoStop(sp3, DEVS, [2, 4]) === true && ops.autoStop(sp3, DEVS, [4, 4]) === false);
+t('멈춤: 접속점(선 네 칸이 만나는 점)', ops.autoStop(DX, DEVS, [2, 2]) === true);
+t('멈춤: 선만 네 칸 지나가는 점도 선이 있으니 멈춘다', ops.autoStop(X, DEVS, [2, 2]) === true);
+
+// 칸 고르기: 선 · 부품 · 3상 부하 몸통
+let pk = ops.pickAt(sx, DEVS, CELL(2, 1, 'v'));
+t('고르기: 선이 있는 칸 → 그 칸', same(pk, { kind: 'cell', x: 2, y: 1, dir: 'v' }));
+t('고르기: 선도 부품도 없는 칸 → 없음', ops.pickAt(sx, DEVS, CELL(5, 4, 'h')) === null && ops.pickAt(sx, DEVS, null) === null);
+t('고르기: 부품이 있는 칸 → 부품 번호', same(ops.pickAt(sp1, DEVS, CELL(3, 3, 'h')), { kind: 'part', i: 0 }));
+let cb3 = place(E(), 'CB3:a', CELL(1, 1, 'h')).drawing;
+t('고르기: 다극 부품은 어느 극 칸을 눌러도 같은 부품', same(ops.pickAt(cb3, DEVS, CELL(1, 3, 'h')), { kind: 'part', i: 0 }));
+t('고르기: 3상 부하는 U · V · W 점이나 부품 번호로 고른다', same(ops.pickAt(sp3, DEVS, PT(3, 4)), { kind: 'part', i: 0 }) && same(ops.pickAt(sp3, DEVS, { kind: 'part', i: 0 }), { kind: 'part', i: 0 }) && ops.pickAt(sp3, DEVS, { kind: 'part', i: 5 }) === null && ops.pickAt(sp3, DEVS, PT(5, 4)) === null);
+r = ops.erase(sx, DEVS, ops.pickAt(sx, DEVS, CELL(2, 1, 'v')));
+t('고르기: 고른 선 칸을 지우면 그 한 칸만 사라짐', r.changed && same(r.drawing.wires, ['2,2,2,3']));
+r = ops.erase(sp3, DEVS, ops.pickAt(sp3, DEVS, PT(2, 4)));
+t('고르기: 고른 3상 부하를 지우면 부품이 사라짐', r.changed && r.drawing.parts.length === 0);
+r = ops.erase(cb3, DEVS, ops.pickAt(cb3, DEVS, CELL(1, 2, 'h')));
+t('고르기: 고른 다극 부품을 지우면 통째로 사라짐', r.changed && r.drawing.parts.length === 0);
+let bx = ops.pickBox(sx, DEVS, { kind: 'cell', x: 2, y: 1, dir: 'v' });
+t('고르기: 테두리는 칸을 감싸는 사각형(viewBox 좌표)', bx && bx.x < 56 + 2 * 32 && bx.x + bx.w > 56 + 2 * 32 && bx.y < 30 + 32 && bx.y + bx.h > 30 + 64);
+let bxp = ops.pickBox(cb3, DEVS, { kind: 'part', i: 0 });
+t('고르기: 다극 부품의 테두리는 세 극을 모두 감쌈', bxp && bxp.y < 30 + 32 && bxp.y + bxp.h > 30 + 3 * 32 && ops.pickBox(sx, DEVS, null) === null && ops.pickBox(sx, DEVS, { kind: 'part', i: 3 }) === null);
+let bxl = ops.pickBox(sp3, DEVS, { kind: 'part', i: 0 });
+t('고르기: 3상 부하의 테두리는 U · V · W 점과 몸통을 감쌈', bxl && bxl.x < 56 + 32 && bxl.x + bxl.w > 56 + 3 * 32 && bxl.y < 30 + 4 * 32 && bxl.y + bxl.h > 30 + 4 * 32 + 46);
+
+// 전원 단자 자리(대체 함수 = BTSeqNet.termPoints 와 같은 규칙)
+const TP = (d) => ops.termPointsLocal(d);
+t('단자: 옛 꼴(v 1) 단상은 왼쪽 세로 (0,0) (0,1)', same(TP(E1()), [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 0, y: 1 }]));
+t('단자: 위쪽 꼴(v 2) 단상은 R (0,0) · N (w-1,0)', same(TP(E()), [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 7, y: 0 }]));
+t('단자: 삼상(R S T)은 v 2 여도 왼쪽 세로', same(TP(ops.emptyDrawing(8, 6, ['R', 'S', 'T'], 2)), [{ name: 'R', x: 0, y: 0 }, { name: 'S', x: 0, y: 1 }, { name: 'T', x: 0, y: 2 }]));
+t('단자: 워크인 네 개(R S T N)는 v 와 상관없이 왼쪽 세로', same(TP(ops.emptyDrawing(8, 6, ['R', 'S', 'T', 'N'], 1)), TP(ops.emptyDrawing(8, 6, ['R', 'S', 'T', 'N'], 2))) && TP(ops.emptyDrawing(8, 6, ['R', 'S', 'T', 'N'], 2))[3].y === 3);
+t('단자: 순서가 N R 이면 위쪽 꼴이 아니라 왼쪽 세로', same(TP({ v: 2, w: 8, h: 6, src: ['N', 'R'] }), [{ name: 'N', x: 0, y: 0 }, { name: 'R', x: 0, y: 1 }]));
+t('단자: 모양이 틀린 자료에도 멈추지 않고 기본(R N 왼쪽 세로)', same(TP(null), [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 0, y: 1 }]) && ops.termPoints(E()).length === 2);
+
+// 그림 꼴 v
+t('꼴 v: emptyDrawing 은 v 를 안 주면 2, 1 을 주면 1, 그 밖은 2', ops.emptyDrawing(4, 4).v === 2 && ops.emptyDrawing(4, 4, ['R', 'N'], 1).v === 1 && ops.emptyDrawing(4, 4, ['R', 'N'], 9).v === 2);
+t('꼴 v: copyD 는 v 를 지킨다(2 는 2, 그 밖은 1)', ops.copyD(E()).v === 2 && ops.copyD(E1()).v === 1 && ops.copyD({ w: 2, h: 2, src: ['R', 'N'], wires: [], parts: [] }).v === 1);
+t('꼴 v: 선을 긋고 부품을 놓아도 꼴이 바뀌지 않는다', wire(E(), [1, 1], [3, 1]).drawing.v === 2 && wire(E1(), [1, 1], [3, 1]).drawing.v === 1 && place(E1(), 'SW1:a', CELL(1, 1, 'h')).drawing.v === 1);
+t('꼴 v: cleanDrawing — opts.v 가 1 · 2 면 그것(저장값보다 우선)', clean({ v: 2 }, { v: 1 }).v === 1 && clean({ v: 1 }, { v: 2 }).v === 2);
+t('꼴 v: cleanDrawing — opts.v 가 없으면 저장값이 2 일 때만 2, 아니면 1', clean({ v: 2 }).v === 2 && clean({ v: 1 }).v === 1 && clean({ v: 9 }).v === 1 && clean({}).v === 1);
+t('꼴 v: cleanDrawing — 그림이 없으면 1(opts.v 가 있으면 그것)', ops.cleanDrawing(null, OPT).v === 1 && ops.cleanDrawing(null, Object.assign({ v: 2 }, OPT)).v === 2 && ops.cleanDrawing(undefined, Object.assign({ v: 9 }, OPT)).v === 1);
+t('꼴 v: 정리한 뒤에도 같은 꼴(두 번 거쳐도 같음)', same(clean(clean(E())), clean(E())) && clean(E1()).v === 1 && clean(E()).v === 2);
+t('꼴 v: 빌더 되살리기 — 저장된 그림이 없으면 2, 저장된 옛 그림(v 1)은 1 그대로', ops.restoreWork(null).drawing.v === 2 && ops.restoreWork({ drawing: 7 }).drawing.v === 2 && ops.restoreWork({ drawing: { v: 1, w: 16, h: 12, src: ['R', 'N'], wires: [], parts: [] } }).drawing.v === 1 && ops.restoreWork({ drawing: { v: 2, w: 16, h: 12, src: ['R', 'N'], wires: [], parts: [] } }).drawing.v === 2);
+t('꼴 v: 빌더 저장 글자로 오가도 그대로', ops.restoreWork(JSON.parse(JSON.stringify(ops.restoreWork({ drawing: { v: 2, wires: ['1,1,2,1'] } })))).drawing.v === 2 && ops.restoreWork(JSON.parse(JSON.stringify(ops.restoreWork({ drawing: { v: 1, wires: ['1,1,2,1'] } })))).drawing.v === 1);
+
+// 글자 아래로 내리기: 바로 위 칸(같은 x, y-1 의 가로 칸)에 다른 부품이 있을 때만
+let lb = place(E(), 'SW1:a', CELL(2, 2, 'h')).drawing;
+lb = place(lb, 'PB1:a', CELL(2, 3, 'h')).drawing;
+lb = place(lb, 'GL1:a', CELL(5, 3, 'h')).drawing;
+const lbp = (s, i) => lb.parts[lb.parts.findIndex((p) => p.s === s)];
+t('글자: 바로 위 칸에 부품이 있으면 아래로(PB1 은 SW1 아래 칸)', ops.labelBelow(lb, DEVS, lbp('PB1:a')) === true);
+t('글자: 위에 부품이 없으면 그대로 위(SW1 · 한참 떨어진 칸)', ops.labelBelow(lb, DEVS, lbp('SW1:a')) === false && ops.labelBelow(lb, DEVS, lbp('GL1:a')) === false);
+let lv = place(place(E(), 'SW1:a', CELL(2, 2, 'h')).drawing, 'PB1:a', CELL(3, 3, 'h')).drawing;
+t('글자: x 가 다르면(옆 칸 위) 내리지 않음', ops.labelBelow(lv, DEVS, lv.parts[1]) === false);
+let lvv = place(place(E(), 'SW1:a', CELL(2, 2, 'v')).drawing, 'PB1:a', CELL(2, 3, 'h')).drawing;
+t('글자: 위 칸이 세로 부품이면 가로 칸이 아니므로 내리지 않음', ops.labelBelow(lvv, DEVS, lvv.parts[1]) === false);
+t('글자: 세로 부품 · 3상 부하 · 없는 값은 늘 false', ops.labelBelow(lvv, DEVS, lvv.parts[0]) === false && ops.labelBelow(sp3, DEVS, sp3.parts[0]) === false && ops.labelBelow(lb, DEVS, null) === false);
+let lm = place(place(E(), 'CB2:a', CELL(2, 1, 'h')).drawing, 'SW1:a', CELL(2, 3, 'h')).drawing;
+t('글자: 위의 다극 부품이 그 칸까지 내려와 있어도 센다(2극 아래 칸)', ops.labelBelow(lm, DEVS, lm.parts[1]) === true && ops.labelBelow(lm, DEVS, lm.parts[0]) === false);
+
+// 글자 자리 고르기(labelSides): 먼저 놓은 글자 · 다른 부품 몸통과 겹치지 않는 쪽
+const ls1 = ops.labelSides(lb, DEVS);
+t('글자 자리: 바로 위에 부품이 있으면 아래(PB1), 없으면 위(SW1)', lbp('PB1:a') && ls1[lb.parts.indexOf(lbp('PB1:a'))] === true && !ls1[lb.parts.indexOf(lbp('SW1:a'))]);
+// 자기유지 꼴(m4 를 손으로 그린 판과 같은 자리): 시작(4,2) 바로 아래 유지 접점(4,3), 그 아래 줄 왼쪽 옆(3,4)에 램프 줄 접점
+// — 둘째 글자는 아래(위는 시작 접점 몸통에 걸림), 셋째는 위에 쓰면 둘째 글자와 겹치므로 아래, 떨어진 넷째는 위
+let lh = place(E(), 'SW1:a', CELL(4, 2, 'h')).drawing;
+lh = place(lh, 'SW1:b', CELL(4, 3, 'h')).drawing;
+lh = place(lh, 'FU1:a', CELL(3, 4, 'h')).drawing;
+lh = place(lh, 'PB1:a', CELL(6, 4, 'h')).drawing;
+const ls2 = ops.labelSides(lh, DEVS);
+t('글자 자리: 위아래로 붙은 세 줄 — 둘째 · 셋째는 아래, 떨어진 넷째는 위', lh.parts.length === 4 && !ls2[0] && ls2[1] === true && ls2[2] === true && !ls2[3]);
+// 위아래 둘 다 걸리면 겹치는 넓이가 작은 쪽 — 위가 몸통에 조금 걸리고 아래가 더 많이 걸리면 위
+let lt = place(E(), 'SW1:a', CELL(4, 2, 'h')).drawing;
+lt = place(lt, 'PB1:a', CELL(4, 3, 'h')).drawing;
+lt = place(lt, 'FU1:a', CELL(3, 4, 'h')).drawing;
+const ls3 = ops.labelSides(lt, DEVS);
+t('글자 자리: 둘 다 걸리면 덜 걸리는 쪽(누름 버튼 1 은 위)', lt.parts.length === 3 && !ls3[1]);
+t('글자 자리: 부품이 없으면 빈 표', Object.keys(ops.labelSides(E(), DEVS)).length === 0);
+// 위쪽 단자(v2) 이름 R 을 덮으면 아래로 — 옛 꼴(v1, 단자 이름이 왼쪽)은 그대로 위
+const lr2 = place(E(), 'SW1:a', CELL(0, 0, 'h')).drawing, lr1 = place(E1(), 'SW1:a', CELL(1, 2, 'h')).drawing;
+t('글자 자리: R 오른쪽 칸 부품 이름은 R 글자를 피해 아래(v2), 옛 꼴은 위', lr2.parts.length === 1 && ops.labelSides(lr2, DEVS)[0] === true && lr1.parts.length === 1 && !ops.labelSides(lr1, DEVS)[0]);
 
 console.log('통과 ' + pass + ' / 전체 ' + total);
 if (pass !== total) process.exit(1);

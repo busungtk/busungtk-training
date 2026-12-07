@@ -230,6 +230,8 @@
 .sq-draw-hoverline { stroke: var(--accent); stroke-width: 6; opacity: .35; stroke-linecap: round; }
 .sq-draw-start { fill: none; stroke: var(--accent); stroke-width: 3; }
 .sq-draw-pick { fill: none; stroke: var(--accent); stroke-width: 3; }
+.sq-draw-pickrun { stroke: var(--accent); stroke-width: 7; opacity: .55; stroke-linecap: round; }   /* 고른 선 한 줄(정본 18.1) */
+.sq-piece .sq-termsym { fill: var(--ink); stroke: #fff; stroke-width: 2; }   /* 부품 상자의 전원 단자 */
 .sq-draw-cursor { fill: none; stroke: var(--accent); stroke-width: 3; }
 .sq-draw-legend { font-size: .84rem; color: var(--ink-2); margin: 4px 0; }
 /* 전기 흐름(그리기 판 · 칸 판 같이 씀): 진한 밑줄 + 흰 윗줄 점선이 흐르는 쪽으로 움직인다. 주황 선 · 검은 선 · 빈 바탕 어디서나 보이게 */

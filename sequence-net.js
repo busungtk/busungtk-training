@@ -44,9 +44,25 @@
     return dir === 'h' ? [x, y + k, x + 1, y + k] : [x + k, y, x + k, y + 1];
   }
 
-  // 전원 단자 자리. 그림 꼴 v 2 이고 src 가 ['R','N'] 이면 R 왼쪽 위 · N 오른쪽 위, 그 밖은 src 순서대로 왼쪽 세로 (0, i)
+  // 전원 단자 자리.
+  // 꼴 v 3(정본 18.2): 학습자가 놓은 terms 그대로(이름 R · S · T · N, 이름 · 점 겹침 없음, 판 크기가 있으면 판 안).
+  // 옛 꼴(옛 그림을 v 3 으로 바꿀 때만 쓴다): v 2 이고 src 가 ['R','N'] 이면 R 왼쪽 위 · N 오른쪽 위, 그 밖은 src 순서대로 왼쪽 세로 (0, i)
+  var TERM_NAMES = { R: true, S: true, T: true, N: true };
   function termPoints(d) {
     d = d && typeof d === 'object' ? d : {};
+    if (d.v === 3) {
+      var out = [], byName = {}, byPt = {};
+      var sized = isInt(d.w) && isInt(d.h);
+      (Array.isArray(d.terms) ? d.terms : []).forEach(function (t) {
+        if (!t || typeof t !== 'object' || typeof t.name !== 'string' || !has(TERM_NAMES, t.name) || !isInt(t.x) || !isInt(t.y)) return;
+        if (t.x < 0 || t.y < 0 || (sized && (t.x >= d.w || t.y >= d.h))) return;
+        var pk = t.x + ',' + t.y;
+        if (byName[t.name] || byPt[pk]) return;
+        byName[t.name] = true; byPt[pk] = true;
+        out.push({ name: t.name, x: t.x, y: t.y });
+      });
+      return out;
+    }
     var src = Array.isArray(d.src) ? d.src : ['R', 'N'];
     if (d.v === 2 && src.length === 2 && src[0] === 'R' && src[1] === 'N') {
       return [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: (isInt(d.w) ? d.w : 1) - 1, y: 0 }];
@@ -858,9 +874,6 @@
   }
 
   // ---------- 사다리 판 → 그림 ----------
-  // 단자 R(0,0) · N(0,1), 공통 접점은 맨 위 가로줄, 줄은 아래로 한 줄씩(나란히 접점이 있으면 두 줄),
-  // 부하는 줄 끝에 세로로 나란히, 오른쪽에 N 선. opts.src 가 있으면 그 단자 가운데 R · N 의 줄을 쓴다(없으면 ['R','N']).
-  // opts.gap: 칸 간격(기본 1 = 부품을 붙여 그림). 2 면 부품 사이 · 줄 사이를 한 칸씩 띄워 이름 글자가 안 겹친다(기초 과제 답 그림)
   // 선 조각 목록([x1,y1,x2,y2], 한 칸보다 길 수 있다)을 이웃 점 한 칸짜리 키로 풀고, 부품이 앉은 칸은 뺀다
   function wireKeys(lines, parts) {
     var ws = {};
@@ -877,60 +890,103 @@
     return order.filter(function (k) { return ws[k]; });
   }
 
-  // 단상(R · N) 새 모양: R 왼쪽 위 (0,0) · N 오른쪽 위 (W-1,0). 공통 접점(layout.feed)은 왼쪽 세로줄, opts.feedN 은 오른쪽 세로줄.
-  // 줄은 첫 칸이 왼쪽 세로줄 바로 옆에서 시작하고, 부하는 줄 끝, 그 오른쪽 선이 오른쪽 세로줄로 간다. 바닥을 도는 N 선은 없다.
-  // opts.w · opts.h 는 판 크기(줄 끝 부하 오른쪽에 선 한 칸 이상 자리가 없거나 마지막 행이 안 들어가면 계산한 크기를 쓴다)
-  function fromLayoutRN(layout, opts) {
-    var g = opts && opts.gap >= 2 ? Math.min(4, Math.floor(opts.gap)) : 1;
-    var feed = layout.feed || [];
-    var feedN = opts && Array.isArray(opts.feedN) ? opts.feedN : [];
-    var parts = [];
-    var lines = [];
+  // 세로 부품 이름이 차지하는 폭(px). draw.js 의 tagW · tagInside 와 같은 셈(한글 11 · 그 밖 6.4, 동그라미 안에 tag 가 든 부하는 옆 글자 없음)
+  var TAG_CIRCLE_KINDS = { ctrl: 1, valve: 1, buzzer: 1, unit: 1 };
+  function nameWidth(s, devices) {
+    var pc = parsePiece(s);
+    if (!pc) return 0;
+    var d = devices && has(devices, pc.dev) ? devices[pc.dev] : null;
+    if (d && has(TAG_CIRCLE_KINDS, d.kind) && typeof d.tag === 'string' && d.tag.length > 0 && d.tag.length <= 4) return 0;
+    var txt = String((d && (d.tag || d.label)) || pc.dev), w = 0, i;
+    for (i = 0; i < txt.length; i++) w += txt.charCodeAt(i) > 127 ? 11 : 6.4;
+    return w;
+  }
+
+  // 가로 전원선 사이에 가지를 세로로 내리는 사다리(정본 18.3). 줄 하나 = 가지 하나.
+  // 가지는 위쪽 선(yR 줄)에서 내려와 접점(세로 부품)을 위에서 아래로 지나 부하 → 아래쪽 선(yN 줄)으로 간다.
+  // 빈 칸은 선, 나란한 접점(slot.p)은 그 접점 오른쪽 옆에 세로로 두고 위 · 아래를 가로선으로 잇는다.
+  // 부하는 모든 가지가 같은 높이(yN - 1 줄부터 yN 까지)에 둔다. 부하가 여럿이면 옆으로 나란히 두고 위를 가로선으로 잇는다.
+  // 세로 부품 이름은 부품 오른쪽에 쓰이므로 가지 사이 · 부하 사이를 이름 폭만큼 띄운다.
+  // o = { devices, x0(첫 가지 칸), yR, yN(아래쪽 선 줄 — 모자라면 필요한 만큼 아래로) }. 위 · 아래 선은 부르는 쪽이 긋는다.
+  function ladderNeed(rungs) {
+    var n = 0;
+    rungs.forEach(function (rg) { n = Math.max(n, rg.slots.length); });
+    return n + 2;   // 위쪽 선에서 아래쪽 선까지 줄 수(접점 n 줄 + 위 · 아래 한 줄씩)
+  }
+  function ladderH(rungs, o) {
+    var dev = o.devices || {};
+    var parts = [], lines = [];
+    var yR = o.yR, yN = Math.max(isInt(o.yN) ? o.yN : 0, yR + ladderNeed(rungs));
+    var loadY = yN - 1, bx = o.x0, lastBx = o.x0 - 1, lastLx = o.x0 - 1, extAbs = 0;
     function line(x1, y1, x2, y2) { lines.push([x1, y1, x2, y2]); }
-    feed.forEach(function (c, i) { parts.push({ s: c, x: 0, y: i, d: 'v' }); });
-    var y = Math.max(feed.length, feedN.length) + 1;
-    var maxXe = 0, lastRow = y - 1, lastRungY = y - 1, lastLoadRow = 0;
-    var rungs = [];
-    layout.rungs.forEach(function (rg) {
-      var nl = rg.loads.length;
-      var hasP = rg.slots.some(function (s) { return s.c && s.p; });
-      var height = Math.max(nl, hasP ? 2 : 1, 1);
-      var xi = 0;
-      rg.slots.forEach(function (s) {
-        if (s.c) {
-          parts.push({ s: s.c, x: xi, y: y, d: 'h' });
-          if (g > 1) line(xi + 1, y, xi + g, y);
-          if (s.p) {
-            parts.push({ s: s.p, x: xi, y: y + g, d: 'h' });
-            line(xi, y, xi, y + g);
-            line(xi + 1, y, xi + 1, y + g);
-          }
-        } else line(xi, y, xi + g, y);
-        xi += g;
-      });
-      rungs.push({ y: y, xe: xi, loads: rg.loads });
-      maxXe = Math.max(maxXe, xi);
-      lastRungY = y;
-      lastRow = y + (height - 1) * g;
-      if (nl) lastLoadRow = Math.max(lastLoadRow, y + (nl - 1) * g);
-      y += height * g;
-    });
-    var wMin = maxXe + 2 + g;
-    var W = opts && isInt(opts.w) && opts.w - 1 >= maxXe + 2 ? opts.w : wMin;
-    var H = opts && isInt(opts.h) && opts.h >= lastRow + 1 ? opts.h : lastRow + 1;
-    var xn = W - 1;
-    line(0, feed.length, 0, lastRungY);   // 마지막 줄 높이까지만(그 아래 부하 줄은 줄 끝에서 갈라지므로 왼쪽 세로선이 더 내려가면 끝이 뜬다)
-    if (lastLoadRow > feedN.length) line(xn, feedN.length, xn, lastLoadRow);
-    feedN.forEach(function (c, i) { parts.push({ s: c, x: xn, y: i, d: 'v' }); });
     rungs.forEach(function (rg) {
-      var nl = rg.loads.length;
-      if (nl > 1) line(rg.xe, rg.y, rg.xe, rg.y + (nl - 1) * g);
-      rg.loads.forEach(function (id, k) {
-        parts.push({ s: 'load:' + id, x: rg.xe, y: rg.y + k * g, d: 'h' });
-        line(rg.xe + 1, rg.y + k * g, xn, rg.y + k * g);
+      var ext = 16;
+      line(bx, yR, bx, loadY);
+      rg.slots.forEach(function (sl, i) {
+        var y = yR + 1 + i;
+        if (!sl.c) return;
+        var w1 = nameWidth(sl.c, dev);
+        parts.push({ s: sl.c, x: bx, y: y, d: 'v' });
+        ext = Math.max(ext, 16 + w1);
+        if (sl.p) {
+          var pc = Math.ceil((16 + w1 + 13) / 32);
+          parts.push({ s: sl.p, x: bx + pc, y: y, d: 'v' });
+          line(bx, y, bx + pc, y);
+          line(bx, y + 1, bx + pc, y + 1);
+          ext = Math.max(ext, pc * 32 + 16 + nameWidth(sl.p, dev));
+        }
       });
+      var lx = bx;
+      rg.loads.forEach(function (id, k) {
+        var s = 'load:' + id, w1 = nameWidth(s, dev);
+        parts.push({ s: s, x: lx, y: loadY, d: 'v' });
+        ext = Math.max(ext, (lx - bx) * 32 + 16 + w1);
+        if (k + 1 < rg.loads.length) {
+          var step = Math.ceil((16 + w1 + 13) / 32);
+          line(lx, loadY, lx + step, loadY);
+          lx += step;
+        }
+      });
+      lastBx = bx;
+      lastLx = Math.max(lastLx, lx);
+      extAbs = Math.max(extAbs, bx * 32 + ext);
+      bx += Math.ceil((ext + 14) / 32);
     });
-    return { v: 2, w: W, h: H, src: ['R', 'N'], wires: wireKeys(lines, parts), parts: parts };
+    return { parts: parts, lines: lines, yN: yN, lastBx: lastBx, lastLx: lastLx, nextBx: bx, extAbs: extAbs };
+  }
+
+  // 단상(R · N) 새 모양(정본 18.3): R 단자 (0,0) 에서 위쪽 가로 전원선, N 단자 (0, 맨 아래 줄) 에서 아래쪽 가로 전원선.
+  // 공통 접점(layout.feed)은 R 선 위에 가로 부품으로 왼쪽부터(사이 한 칸 띄움), opts.feedN 은 N 선 위 R 쪽과 같은 x 에 가로 부품.
+  // 줄 하나가 가지 하나(ladderH). opts.devices 가 있으면 그 이름 폭으로 가지 사이를 띄운다(없으면 부품 id 로 셈).
+  // opts.w · opts.h 는 판 크기(그림이 안 들어가면 계산한 크기). N 선은 늘 맨 아래 줄. opts.gap 은 쓰지 않는다.
+  function fromLayoutRN(layout, opts) {
+    opts = opts || {};
+    var feed = layout.feed || [];
+    var feedN = Array.isArray(opts.feedN) ? opts.feedN : [];
+    var parts = [], lines = [];
+    function line(x1, y1, x2, y2) { lines.push([x1, y1, x2, y2]); }
+    var H = Math.max(isInt(opts.h) ? opts.h : 0, ladderNeed(layout.rungs) + 1);
+    var yN = H - 1;
+    var usedN = {}, nx = feed.length;
+    feed.forEach(function (c, i) {
+      parts.push({ s: c, x: 1 + 2 * i, y: 0, d: 'h' });
+      for (var j = 0; j < feedN.length; j++) {
+        if (!usedN[j] && feedN[j] === c) { usedN[j] = true; parts.push({ s: c, x: 1 + 2 * i, y: yN, d: 'h' }); break; }
+      }
+    });
+    feedN.forEach(function (c, j) {   // R 쪽에 짝이 없는 N 쪽 접점은 R 쪽 접점들 오른쪽에 둔다
+      if (!usedN[j]) { parts.push({ s: c, x: 1 + 2 * nx, y: yN, d: 'h' }); nx++; }
+    });
+    var x0 = nx ? 2 * nx + 1 : 1;
+    var L = ladderH(layout.rungs, { devices: opts.devices, x0: x0, yR: 0, yN: yN });
+    L.parts.forEach(function (p) { parts.push(p); });
+    L.lines.forEach(function (a) { lines.push(a); });
+    line(0, 0, Math.max(L.lastBx, x0 - 1), 0);
+    line(0, yN, Math.max(L.lastLx, x0 - 1), yN);
+    var wMin = Math.max(L.lastBx, L.lastLx, x0 - 1) + 1;
+    var wName = L.extAbs ? Math.ceil((L.extAbs - 48) / 32) + 1 : 0;   // 맨 오른쪽 이름이 판 오른쪽 여백(48px) 안에 들게
+    var W = Math.max(isInt(opts.w) ? opts.w : 0, wMin, wName);
+    return { v: 3, w: W, h: H, src: ['R', 'N'], terms: [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 0, y: yN }], wires: wireKeys(lines, parts), parts: parts, dots: [] };
   }
 
   function fromLayout(layout, opts) {
@@ -998,28 +1054,43 @@
     });
     // 부품이 앉은 칸의 선은 뺀다
     parts.forEach(function (p) { ws[p.x + ',' + p.y + ',' + (p.x + 1) + ',' + p.y] = false; });
-    return { v: 1, w: xn + 1, h: hb + 1, src: src, wires: order.filter(function (k) { return ws[k]; }), parts: parts };
+    return { v: 3, w: xn + 1, h: hb + 1, src: src, terms: src.map(function (name, i) { return { name: name, x: 0, y: i }; }), wires: order.filter(function (k) { return ws[k]; }), parts: parts, dots: [] };
   }
 
   // ---------- 저장값 정리 ----------
   function clean(drawing, opts) {
     opts = opts || {};
     var devices = opts.devices || null;
-    var d0 = drawing && typeof drawing === 'object' ? drawing : {};
+    var given = !!drawing && typeof drawing === 'object' && !Array.isArray(drawing);   // 배열(깨진 저장값)은 그림 없음으로(그리기 쪽 cleanDrawing 과 같게)
+    var d0 = given ? drawing : {};
     // 크기 2~64 · 단자는 R · S · T · N 만 겹침 없이(저장값을 그대로 믿지 않는다)
     var w = isInt(opts.w) ? opts.w : (isInt(d0.w) ? d0.w : 16);
     var h = isInt(opts.h) ? opts.h : (isInt(d0.h) ? d0.h : 12);
     w = Math.max(2, Math.min(64, w));
     h = Math.max(2, Math.min(64, h));
+    // src = 이 판에서 쓸 수 있는 단자 이름(R · S · T · N 만, 겹침 없이)
     var src = [];
     (Array.isArray(opts.src) ? opts.src : (Array.isArray(d0.src) ? d0.src : ['R', 'N'])).forEach(function (nm) {
-      if ((nm === 'R' || nm === 'S' || nm === 'T' || nm === 'N') && src.indexOf(nm) === -1 && src.length < h) src.push(nm);
+      if ((nm === 'R' || nm === 'S' || nm === 'T' || nm === 'N') && src.indexOf(nm) === -1) src.push(nm);
     });
     if (!src.length) src = ['R', 'N'];
-    var out = { v: opts.v === 1 || opts.v === 2 ? opts.v : (d0.v === 2 ? 2 : 1), w: w, h: h, src: src, wires: [], parts: [], dots: [] };
-    if (!drawing || typeof drawing !== 'object') return out;
+    // 늘 꼴 v 3(단자를 terms 에 적음). 그림이 없으면 단자 없는 빈 판
+    var out = { v: 3, w: w, h: h, src: src, terms: [], wires: [], parts: [], dots: [] };
+    if (!given) return out;
     var inb = function (x, y) { return x >= 0 && y >= 0 && x < w && y < h; };
     var cellKey = function (c) { return c.join(','); };
+    // 단자: v 3 은 저장값, 옛 꼴(v 1 · v 2)은 그 그림 자신의 크기 · 꼴 · 단자 이름으로 구한 자리에 놓는다(그린 것이 그대로 이어지게).
+    // 이 판에서 못 쓰는 이름 · 판 밖 · 겹침은 버린다
+    var oldTerms = d0.v === 3
+      ? termPoints({ v: 3, terms: d0.terms })
+      : termPoints({ v: d0.v, w: isInt(d0.w) ? d0.w : w, src: Array.isArray(d0.src) ? d0.src : ['R', 'N'] });
+    var tName = {}, tPt = {};
+    oldTerms.forEach(function (t) {
+      var pk = t.x + ',' + t.y;
+      if (src.indexOf(t.name) === -1 || !inb(t.x, t.y) || tName[t.name] || tPt[pk]) return;
+      tName[t.name] = true; tPt[pk] = true;
+      out.terms.push({ name: t.name, x: t.x, y: t.y });
+    });
 
     var usedCell = {}, usedPt = {}, loadSeen = {};
     (Array.isArray(d0.parts) ? d0.parts : []).forEach(function (p) {
@@ -1121,6 +1192,8 @@
     runTable: runTable,
     loopCoils: function (drawing, devices) { return loopCoils(compile(drawing, devices), devices); },
     fromLayout: fromLayout,
+    ladderH: ladderH,
+    nameWidth: nameWidth,
     clean: clean,
     termPoints: termPoints
   };

@@ -68,11 +68,11 @@
     });
     var devices = clone(m.devices), env = clone(m.env || {}), envLabels = clone(m.envLabels || {});
     return {
-      v: 2, src: ['R', 'N'], w: 12, h: 10, devices: devices, env: env, envLabels: envLabels,
+      v: 3, src: ['R', 'N'], w: 16, h: 10, devices: devices, env: env, envLabels: envLabels,
       pieces: pieces(devices, contacts, loads), controls: (m.controls || []).slice(),
       task: { devices: devices, env: env, envLabels: envLabels, checks: m.checks },
       // 답 · 해설 보기에 쓰는 모범 그림(빈칸 넣기 모범 배치를 그림으로 옮긴 것)
-      model: m.answer ? seqNet().fromLayout(seqEngine().missionLayout(m, m.answer), { gap: 2, w: 12, h: 10 }) : null
+      model: m.answer ? seqNet().fromLayout(seqEngine().missionLayout(m, m.answer), { devices: devices, w: 16, h: 10 }) : null
     };
   }
 
@@ -82,30 +82,35 @@
     // 누전차단기는 R · N 을 같이 끊는 2극: pair 가 있는 접점은 오른쪽(N) 세로줄에도 하나 더 놓는다
     var feedN = (eq.layout.feed || []).filter(function (c) { var d = devices[splitC(c).dev]; return d && d.pair; });
     // 끊어짐 검사: 스위치를 켜고 누전차단기를 내리면 어느 부하도 단자에 닿지 않아야 한다(한 극만 끊은 그림을 거른다). 원본 checks 는 빈칸 넣기도 쓰므로 바꾸지 않는다.
-    var checks = (b.checks || []).concat([{
+    // 그리기 판의 문장: 빈칸 넣기의 「왼쪽 세로선(전원선)」은 그리기에서 「위쪽 R 전원선」이다(정본 18.3)
+    var checks = (b.checks || []).map(function (c) {
+      return typeof c.fail === 'string' ? merge(c, { fail: c.fail.replace('왼쪽 세로선(전원선)', '위쪽 R 전원선') }) : c;
+    }).concat([{
       'do': [['on', 'SW'], ['off', 'ELB']], expect: {}, isolate: ['GL', 'H1', 'H2', 'RL'],
       fail: '누전차단기를 내려도 전기가 이어진 부하가 있습니다. 누전차단기는 R · N 두 선을 같이 끊습니다. R 쪽과 N 쪽에 누전차단기 접점을 하나씩 넣으세요.'
     }]);
     return {
-      v: 2, src: ['R', 'N'], w: 12, h: 10, devices: devices, env: env, envLabels: envLabels,
+      v: 3, src: ['R', 'N'], w: 16, h: 10, devices: devices, env: env, envLabels: envLabels,
       pieces: pieces(devices, b.contacts, b.loads), controls: (b.controls || []).slice(),
       task: { devices: devices, env: env, envLabels: envLabels, checks: checks },
-      model: seqNet().fromLayout(eq.layout, { w: 12, h: 10, feedN: feedN })
+      model: seqNet().fromLayout(eq.layout, { devices: devices, w: 16, h: 10, feedN: feedN })
     };
   }
 
   // ---------- 워크인 자유 형식 ----------
   // 그리기용 부품: 빈칸 넣기 부품 복사 + 제어 전원 차단기 2극 + ④ 주회로 부품(정본 15.7)
+  // 제어 회로는 주회로(0~10 줄) 아래에 그린다: 제어 전원 차단기(2극)가 이 줄과 다음 줄을 차지한다(정본 18.3)
+  var CTRL_Y = 12;
   var MAIN = {
     cs: {
       mb: { kind: 'switch', 'default': true, poles: 3, tag: 'NFB', label: '메인 차단기' },
       ufLabel: '쿨러 팬 모터', wl: true,
-      geo: { cR: 1, cN: 2, ox: 4, oy: 4, mbx: 16 }
+      geo: { cR: 2, cN: 1, ox: 4, oy: CTRL_Y, mbx: 16 }
     },
     ds: {
       mb: { kind: 'switch', 'default': true, poles: 4, tag: 'ELB', label: '메인 누전차단기' },
       ufLabel: '증발기 팬 모터', wl: false,
-      geo: { cR: 5, cN: 4, ox: 7, oy: 4, mbx: 1 }
+      geo: { cR: 5, cN: 4, ox: 7, oy: CTRL_Y, mbx: 1 }
     }
   };
   var BRANCHES = [
@@ -263,43 +268,31 @@
             cells[p.d === 'v' ? (p.x + k) + ',' + p.y + ',' + (p.x + k) + ',' + (p.y + 1) : p.x + ',' + (p.y + k) + ',' + (p.x + 1) + ',' + (p.y + k)] = false;
           }
         });
-        return { v: 1, w: BOARD_W, h: BOARD_H, src: SRC4.slice(), wires: order.filter(function (k) { return cells[k]; }), parts: parts, dots: [] };
+        return { v: 3, w: BOARD_W, h: BOARD_H, src: SRC4.slice(), terms: SRC4.map(function (name, i) { return { name: name, x: 0, y: i }; }), wires: order.filter(function (k) { return cells[k]; }), parts: parts, dots: [] };
       }
     };
     return o;
   }
 
-  // 제어 회로: 2극 차단기 NFB 를 (ox, oy) 에 놓고 그 뒤에 사다리 줄을 아래로 쌓는다.
-  // R 레일은 차단기 뒤 한 칸 옆(ox+2) 세로선, N 은 차단기 뒤(ox+1)에서 곧장 내려가 맨 아래를 돌아 오른쪽 세로선(xn)으로 올라온다.
-  function controlBlock(b, rungs, ox, oy, shortWith) {
-    var xr = ox + 2, y0 = oy + 2;
-    var y = y0, maxXe = xr, placed = [];
-    rungs.forEach(function (rg) {
-      var xi = xr;
-      rg.slots.forEach(function (s) {
-        if (s.c) b.part(s.c, xi, y, 'h'); else b.line(xi, y, xi + 1, y);
-        xi += 1;
-      });
-      placed.push({ y: y, xe: xi, loads: rg.loads });
-      maxXe = Math.max(maxXe, xi);
-      y += Math.max(rg.loads.length, 1);
-    });
-    var hb = y, xn = maxXe + 2;
+  // 제어 회로(정본 18.3): 2극 차단기 NFB 를 (ox, oy) 에 놓고, 그 뒤로 제어 R 선(oy 줄)과 제어 N 선(맨 아래 줄)을 가로로 긋는다.
+  // 사다리 줄 하나가 가지 하나로 두 선 사이를 세로로 내려가고 부하는 N 선 바로 위 같은 높이에 선다(ladderH).
+  // NFB 의 N 극은 ox+1 에서 곧장 내려가 아래 N 선으로 간다. 제어 전원을 끌어오는 R · N 선은 model() 이 긋는다.
+  function controlBlock(b, rungs, g, devices, shortWith) {
+    var ox = g.ox, oy = g.oy;
+    var L = seqNet().ladderH(rungs, { devices: devices, x0: ox + 2, yR: oy });
+    var yN = L.yN;
+    // 틀린 그림용: 두 선 끝을 접점 하나로 바로 잇는다
+    var endR = shortWith ? L.nextBx : L.lastBx, endN = shortWith ? L.nextBx : L.lastLx;
     b.part('NFB:a', ox, oy, 'h');
-    b.line(ox + 1, oy, xr, oy);
-    b.line(xr, oy, xr, hb - 1);
-    b.line(ox + 1, oy + 1, ox + 1, hb);
-    b.line(ox + 1, hb, xn, hb);
-    b.line(xn, y0, xn, hb);
-    placed.forEach(function (rg) {
-      if (rg.loads.length > 1) b.line(rg.xe, rg.y, rg.xe, rg.y + rg.loads.length - 1);
-      rg.loads.forEach(function (lid, k) {
-        b.part('load:' + lid, rg.xe, rg.y + k, 'h');
-        b.line(rg.xe + 1, rg.y + k, xn, rg.y + k);
-      });
-    });
-    // 틀린 그림용: 레일 끝과 맨 아래 N 선을 접점 하나로 바로 잇는다
-    if (shortWith) b.part(shortWith, xr, hb - 1, 'v');
+    b.line(ox + 1, oy, endR, oy);
+    b.line(ox + 1, oy + 1, ox + 1, yN);
+    b.line(ox + 1, yN, endN, yN);
+    L.lines.forEach(function (a) { b.line(a[0], a[1], a[2], a[3]); });
+    L.parts.forEach(function (p) { b.part(p.s, p.x, p.y, p.d); });
+    if (shortWith) {
+      b.line(L.nextBx, oy, L.nextBx, yN - 1);
+      b.part(shortWith, L.nextBx, yN - 1, 'v');
+    }
   }
 
   // 주회로 가지 하나: 모선(R S T 줄 0 1 2)에서 내려와 마그네트 주접점 → 열동 주회로 소자 → 3상 부하
@@ -329,7 +322,7 @@
     var sp = MAIN[id], g = sp.geo;
     var b = Board(devices);
     var rungs = wk.layout.rungs.filter(function (rg) { return rg.loads.every(function (l) { return stageLoads.indexOf(l) >= 0; }); });
-    controlBlock(b, rungs, g.ox, g.oy, opt.shortWith || null);
+    controlBlock(b, rungs, g, devices, opt.shortWith || null);
     var last = BRANCHES[BRANCHES.length - 1].x;
     var endX = [last, last + 1, last + 2];
     var k;
@@ -354,6 +347,7 @@
       b.line(0, 0, g.cR, 0);
       b.line(0, 3, g.cN, 3);
     }
+    // 제어 전원을 끌어오는 선: R 은 R 선에서, N 은 N 선(틀린 그림은 S 선)에서 곧장 아래로 내려 차단기 두 극에 닿는다. N 이 R 보다 왼쪽이라 서로 안 겹친다.
     b.line(g.cR, 0, g.cR, g.oy);
     b.line(g.cR, g.oy, g.ox, g.oy);
     b.line(g.cN, opt.nFrom === 'S' ? 1 : 3, g.cN, g.oy + 1);
@@ -386,7 +380,7 @@
       }
       stageLoadList.push(loads.slice());
       stages.push({
-        title: st.title, goal: st.goal, rules: rules, learn: st.learn,
+        title: st.title, goal: st.goal, rules: rules, learn: st.learn, terms: ['R', 'N'],   // ①~③ 제어 회로는 R · N 만 쓴다(전원 넣기 · 채점 전에 놓을 단자)
         pieces: pieces(devices, contacts, loads), controls: controlsOf(devices, inputs),
         task: { devices: devices, env: env, envLabels: envLabels, inputs: inputs.slice(), loads: loads.slice(), expect: st.expect, explain: st.explain, mode: 'draw', after: [nfbItem(ctrlLoads(id, loads))] }
       });
@@ -404,7 +398,7 @@
     }
     var cs = id === 'cs';
     stages.push({
-      title: '주회로',
+      title: '주회로', terms: SRC4.slice(),
       goal: cs
         ? '전원 단자에서 380V 주회로를 이어, 마그네트가 붙으면 압축기 모터 · 제상 히터 · 응축기 팬 모터 · 쿨러 팬 모터에 세 상이 모두 닿게 하세요. 모터는 정회전이어야 합니다. 전원램프는 메인 차단기 앞에서 R 과 N 에 바로 이어 늘 켜져 있어야 합니다.'
         : '전원 단자에서 메인 누전차단기를 거쳐 380V 주회로를 이어, 마그네트가 붙으면 압축기 모터 · 제상 히터 · 응축기 팬 모터 · 증발기 팬 모터에 세 상이 모두 닿게 하세요. 모터는 정회전이어야 합니다.',

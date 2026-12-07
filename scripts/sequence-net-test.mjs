@@ -39,7 +39,7 @@ function settle(dr, dev, env, faults) {
 
 // ---------- 사다리 판 → 그림 ----------
 // 단자 R(0,0) · N(0,1). 공통 접점은 맨 위 가로줄, 줄마다 아래로 한 줄씩(나란히 접점이 있으면 두 줄), 부하는 줄 끝에 세로로 나란히, 오른쪽 N 선.
-// src 가 ['R','N'] 이 아닌 판(워크인 R S T N 등)은 지금도 이 모양이다. ['R','N'] 판의 새 모양은 아래 (차) 에서 따로 본다.
+// src 가 ['R','N'] 이 아닌 판(워크인 R S T N 등)은 지금도 이 모양이다(꼴만 v 3 · terms (0, i) · dots []). ['R','N'] 판의 새 모양(전원선 가로)은 아래 (차) 에서 따로 본다.
 function toDrawingOld(layout, src) {
   src = src || ['R', 'N'];
   const rR = Math.max(0, src.indexOf('R')), rN = Math.max(0, src.indexOf('N'));
@@ -95,7 +95,7 @@ function toDrawingOld(layout, src) {
   });
   // 부품이 앉은 칸의 선은 뺀다
   parts.forEach(p => ws.delete(`${p.x},${p.y},${p.x + 1},${p.y}`));
-  return { v: 1, w: xn + 1, h: hb + 1, src: src.slice(), wires: [...ws], parts };
+  return { v: 3, w: xn + 1, h: hb + 1, src: src.slice(), terms: src.map((name, i) => ({ name, x: 0, y: i })), wires: [...ws], parts, dots: [] };
 }
 const toDrawing = layout => N.fromLayout(layout);
 function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
@@ -504,7 +504,7 @@ for (const m of D.missions) {
   const before = JSON.stringify(raw);
   const out = N.clean(raw, { devices: dev, pieces: ['SW:a', 'SW:b', 'Q2:a', 'Q3:a', 'load:L', 'L:a', 'FU:b', 'R:m', 'K:m', 'OL:m', 'load3:M', 'GHOST:a'], w, h, src: ['R', 'N'] });
   t('clean: 원본을 바꾸지 않는다', JSON.stringify(raw) === before && out !== raw && out.parts !== raw.parts);
-  t('clean: 꼴 { v, w, h, src }', out.v === 1 && out.w === w && out.h === h && same(out.src, ['R', 'N']));
+  t('clean: 꼴 { v: 3, w, h, src, terms } · 옛 v 1 그림의 단자는 (0,0) · (0,1) 에 놓인다', out.v === 3 && out.w === w && out.h === h && same(out.src, ['R', 'N']) && same(out.terms, [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 0, y: 1 }]));
   t('clean: 선 정규화(x1<=x2)·중복 제거·판 밖/깨진 꼴/대각선 제거', same(out.wires, ['2,0,3,0', '0,0,1,0', '4,1,4,2']));
   const ss = out.parts.map(p => p.s + '@' + p.x + ',' + p.y);
   t('clean: 정상 조각만 남는다(겹침·판 밖·없는 부품·허용 안 됨·접점 없는 종류·main 없음·깨진 꼴 제거)',
@@ -516,7 +516,7 @@ for (const m of D.missions) {
   const covered = N.clean({ w: 6, h: 3, wires: ['1,1,2,1', '2,1,3,1'], parts: [{ s: 'SW:a', x: 1, y: 1, d: 'h' }] }, { devices: dev });
   t('clean: 부품이 앉은 칸의 선은 부품이 대신한다', same(covered.wires, ['2,1,3,1']) && covered.parts.length === 1);
   const broken = N.clean('엉터리', { devices: dev, w: 4, h: 4 });
-  t('clean: 깨진 자료는 빈 그림', same(broken.wires, []) && same(broken.parts, []) && broken.w === 4 && same(broken.src, ['R', 'N']));
+  t('clean: 깨진 자료는 빈 그림(단자도 없다)', same(broken.wires, []) && same(broken.parts, []) && broken.w === 4 && same(broken.src, ['R', 'N']) && same(broken.terms, []) && broken.v === 3);
   const again = N.clean(out, { devices: dev, w, h });
   t('clean: 한 번 정리한 것을 또 정리해도 같다', same(again, out));
 }
@@ -756,32 +756,33 @@ function crossDrawing(dots, rEnd) {
   D.walkin.forEach(w => layouts.push(['워크인 ' + w.id, w.layout]));
   const S4 = ['R', 'S', 'T', 'N'];
   const bad = layouts.filter(([, lay]) => !same(N.fromLayout(lay, { src: S4 }), toDrawingOld(lay, S4))).map(([n]) => n);
-  t('fromLayout: src R S T N 판은 옛 모양 그대로 · v 1 (' + layouts.length + '개 판)', bad.length === 0 && layouts.every(([, lay]) => N.fromLayout(lay, { src: S4 }).v === 1));
+  t('fromLayout: src R S T N 판은 옛 모양 그대로 · 꼴만 v 3 · terms (0, i) (' + layouts.length + '개 판)', bad.length === 0 && layouts.every(([, lay]) => { const d = N.fromLayout(lay, { src: S4 }); return d.v === 3 && same(d.terms, S4.map((name, i) => ({ name, x: 0, y: i }))) && same(d.dots, []); }));
   const withSrc = N.fromLayout(bm.layout, { src: ['R', 'N'] });
   t('fromLayout: opts.src 를 줘도 기본과 같다', same(withSrc, N.fromLayout(bm.layout)));
-  // ['R','N'] 새 모양: v 2 · R (0,0) · N (w-1,0) 이 선이나 부품 끝에 닿음 · (0,1) 은 비어 있음 · 바닥 행을 가로지르는 N 선 없음
+  // ['R','N'] 새 모양(정본 18.3): v 3 · R (0,0) · N (0, 맨 아래 줄) 이 선이나 부품 끝에 닿음 · 위쪽 R 선 · 아래쪽 N 선이 가로로 있음
   const touch = (dr, x, y) => dr.wires.some(k => { const q = k.split(',').map(Number); return (q[0] === x && q[1] === y) || (q[2] === x && q[3] === y); }) ||
     dr.parts.some(p => (p.x === x && p.y === y) || (p.d === 'v' ? (p.x === x && p.y + 1 === y) : (p.x + 1 === x && p.y === y)));
   const badNew = [];
   layouts.forEach(([n, lay]) => {
     const dr = N.fromLayout(lay);
-    const bottom = dr.h - 1;
-    let rowCells = 0;
-    dr.wires.forEach(k => { const q = k.split(',').map(Number); if (q[1] === bottom && q[3] === bottom) rowCells++; });
-    const fullRow = rowCells >= dr.w - 1;   // 바닥 행을 처음부터 끝까지 선으로 건너지르는 N 선
-    const ok = dr.v === 2 && dr.src.join() === 'R,N' && touch(dr, 0, 0) && touch(dr, dr.w - 1, 0) && !fullRow;
+    const yN = dr.h - 1;
+    const ok = dr.v === 3 && dr.src.join() === 'R,N' && same(dr.terms, [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 0, y: yN }]) && same(dr.dots, []) &&
+      touch(dr, 0, 0) && touch(dr, 0, yN) && dr.wires.includes('0,0,1,0') && (dr.parts.some(p => p.x === 1 && p.y === yN && p.d === 'h') || dr.wires.includes('0,' + yN + ',1,' + yN));
     if (!ok) badNew.push(n);
   });
-  t('fromLayout: R N 판은 v 2 · R (0,0) · N (w-1,0) 이 선이나 부품 끝에 닿음 · 바닥을 도는 N 선 없음(' + layouts.length + '개 판)', badNew.length === 0);
+  t('fromLayout: R N 판은 v 3 · R (0,0) · N (0, 맨 아래 줄) 이 선이나 부품 끝에 닿음 · R 선 · N 선이 가로(' + layouts.length + '개 판)', badNew.length === 0);
   {
     const lay = { feed: [], rungs: [{ slots: [{ c: 'SW:a', p: null }], loads: ['L'] }] };
     const dr = N.fromLayout(lay);
-    t('fromLayout: R N 판 크기 — 기본 w = 줄 끝 + 1 + gap + 1, h = 마지막 행 + 1 · 부하 오른쪽은 N 세로선', dr.w === 4 && dr.h === 2 && dr.parts.length === 2 && touch(dr, 3, 1) && !touch(dr, 1, 0));
-    const big = N.fromLayout(lay, { w: 12, h: 10 });
-    t('fromLayout: opts.w · opts.h 는 그 크기, 자리가 모자라면 계산한 크기', big.w === 12 && big.h === 10 && N.fromLayout(lay, { w: 3, h: 1 }).w === dr.w && N.fromLayout(lay, { w: 3, h: 1 }).h === dr.h);
-    const two = N.fromLayout({ feed: ['SW:a'], rungs: lay.rungs }, { feedN: ['SW:a', 'SW:a'], w: 12, h: 10 });
-    t('fromLayout: feed 는 왼쪽 세로줄 · feedN 은 오른쪽 세로줄에 세로 부품, 줄은 두 번째 칸부터 아래', two.parts.filter(p => p.x === 0 && p.d === 'v').length === 1 && two.parts.filter(p => p.x === 11 && p.d === 'v').length === 2 &&
-      two.parts.filter(p => p.s === 'load:L')[0].y === 3);
+    t('fromLayout: R N 판 크기 — 기본 h = 접점 줄 수 + 위 · 아래 선 + 1 · 가지는 R 선에서 내려와 접점 → 부하 → N 선', dr.h === 4 && dr.parts.length === 2 &&
+      same(dr.parts.map(p => [p.s, p.x, p.y, p.d]), [['SW:a', 1, 1, 'v'], ['load:L', 1, 2, 'v']]) && touch(dr, 1, 3) && dr.wires.includes('1,0,1,1') && dr.wires.includes('0,3,1,3'));
+    const big = N.fromLayout(lay, { w: 16, h: 10 });
+    t('fromLayout: opts.w · opts.h 는 그 크기(N 선은 맨 아래 줄), 자리가 모자라면 계산한 크기', big.w === 16 && big.h === 10 && same(big.terms[1], { name: 'N', x: 0, y: 9 }) && big.parts.find(p => p.s === 'load:L').y === 8 &&
+      N.fromLayout(lay, { w: 1, h: 1 }).w === dr.w && N.fromLayout(lay, { w: 1, h: 1 }).h === dr.h);
+    const two = N.fromLayout({ feed: ['ELB:a', 'SW:a'], rungs: lay.rungs }, { feedN: ['ELB:a'], w: 16, h: 10 });
+    const ep = two.parts.filter(p => p.s === 'ELB:a');
+    t('fromLayout: feed 는 R 선 위 가로 부품(사이 한 칸 띄움) · feedN 은 N 선 위 같은 x 가로 부품 · 가지는 그 오른쪽', ep.length === 2 && same(ep.map(p => [p.x, p.y, p.d]), [[1, 0, 'h'], [1, 9, 'h']]) &&
+      same(two.parts.filter(p => p.s === 'SW:a' && p.d === 'h').map(p => [p.x, p.y]), [[3, 0]]) && two.parts.find(p => p.s === 'load:L').x === 5 && two.parts.find(p => p.s === 'load:L').y === 8);
   }
 }
 
@@ -854,6 +855,42 @@ for (const w of WK) {
   t('tableRunner: step(10) 은 끝나기 전 null, 끝나면 { pass: true }', early === null && r.pass === true && steps === Math.ceil(128 / 10));
 }
 
+// 세로 부품 이름 상자(draw.js renderContent 와 같은 자리: 부품 가운데에서 오른쪽 +16px, 폭은 한글 11 · 그 밖 6.4) · 부품 몸통(칸 가운데 ±11) · 선
+// 모범 그림의 글자가 옆 가지 선 · 부품 · 다른 이름과 겹치지 않는지 잰다(칸 32px)
+function labelOverlaps(model, devices, only) {
+  const STEP = 32, bad = [];
+  const polesOf = p => {
+    const c = p.s.split(':'), k = c[c.length - 1], dv = devices[c[0]];
+    if (p.s.startsWith('load3:')) return 0;
+    if (k === 'm') return 3;
+    return k === 'a' && dv && dv.kind === 'switch' && dv.poles >= 2 ? dv.poles : 1;
+  };
+  const names = [], bodies = [];
+  model.parts.forEach((p, i) => {
+    const n = polesOf(p);
+    for (let k = 0; k < n; k++) {
+      const cx = p.d === 'v' ? (p.x + k + 0) * STEP : (p.x + 0.5) * STEP, cy = p.d === 'v' ? (p.y + 0.5) * STEP : (p.y + k) * STEP;
+      bodies.push({ i, x1: cx - 11, x2: cx + 11, y1: cy - 11, y2: cy + 11 });
+    }
+    if (p.d !== 'v' || n === 0 || (only && !only(p))) return;
+    const w = N.nameWidth(p.s, devices);
+    if (!w) return;
+    const cx = (p.x + n - 1) * STEP, cy = (p.y + 0.5) * STEP;
+    names.push({ i, s: p.s, x1: cx + 16, x2: cx + 16 + w, y1: cy - 5, y2: cy + 6 });
+  });
+  const hit = (a, b) => Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1) > 0 && Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1) > 0;
+  names.forEach((a, ai) => {
+    names.forEach((b, bi) => { if (bi > ai && hit(a, b)) bad.push(a.s + ' ↔ ' + b.s + ' (이름끼리)'); });
+    bodies.forEach(q => { if (q.i !== a.i && hit(a, q)) bad.push(a.s + ' ↔ ' + model.parts[q.i].s + ' (몸통)'); });
+    model.wires.forEach(k => {
+      const [x1, y1, x2, y2] = k.split(',').map(Number);
+      const wr = { x1: x1 * STEP, x2: Math.max(x2 * STEP, x1 * STEP + 0.01), y1: y1 * STEP, y2: Math.max(y2 * STEP, y1 * STEP + 0.01) };
+      if (hit(a, wr)) bad.push(a.s + ' ↔ 선 ' + k);
+    });
+  });
+  return bad;
+}
+
 // ---------- (파) 자유 형식 자료: pieces · basic · equip ----------
 const SYMS = ['contact-a', 'contact-b', 'sensor', 'push', 'coil', 'timer', 'lamp', 'heater', 'motor', 'breaker', 'switch', 'fuse', 'valve', 'buzzer', 'ctrl', 'unit'];
 function goodPieces(list) {
@@ -872,12 +909,12 @@ for (const m of D.missions) {
   const bs = DD.basic(m);
   const have = new Set(bs.pieces.map(p => p.s));
   const needs = [...m.tray, ...m.rungs.flatMap(r => r.loads.map(id => 'load:' + id))];
-  t('basic(' + m.id + '): 꼴 · 부품 상자에 tray 와 부하가 다 있다', bs.src.join() === 'R,N' && bs.w === 12 && bs.h === 10 && goodPieces(bs.pieces) && needs.every(c => have.has(c)) &&
+  t('basic(' + m.id + '): 꼴 · 부품 상자에 tray 와 부하가 다 있다', bs.src.join() === 'R,N' && bs.v === 3 && bs.w === 16 && bs.h === 10 && goodPieces(bs.pieces) && needs.every(c => have.has(c)) &&
     bs.task.checks === m.checks && same(bs.controls, m.controls));
   const dr = N.fromLayout(S.missionLayout(m, GOOD[m.id]));
   t('basic(' + m.id + '): 모범 그림이 runChecks 통과', N.runChecks(bs.task, dr).pass === true);
   t('basic(' + m.id + '): 답 · 해설용 model 이 runChecks 통과', !!bs.model && N.runChecks(bs.task, bs.model).pass === true);
-  // 학습자가 답 그림을 칸 그대로 자기 판(12 × 10)에 옮겨 그려도 잘리는 것 없이 통과해야 한다(2026-12-04 검수: m5 가 9 × 12 로 넘쳤음)
+  // 학습자가 답 그림을 칸 그대로 자기 판(16 × 10)에 옮겨 그려도 잘리는 것 없이 통과해야 한다(2026-12-04 검수: m5 가 9 × 12 로 넘쳤음)
   if (bs.model) {
     const onBoard = N.clean(bs.model, { devices: bs.devices, pieces: bs.pieces.map(p => p.s), w: bs.w, h: bs.h, src: bs.src });
     t('basic(' + m.id + '): 답 그림이 학습자 판 ' + bs.w + ' × ' + bs.h + ' 에 그대로 들어가고 통과', bs.model.w <= bs.w && bs.model.h <= bs.h &&
@@ -886,20 +923,38 @@ for (const m of D.missions) {
 }
 {
   const eq = DD.equip(bm);
-  t('equip(bm): 꼴 · 모범 그림이 runChecks 통과', goodPieces(eq.pieces) && eq.src.join() === 'R,N' && eq.task.checks.length === 65 && bm.build.checks.length === 64 && eq.v === 2 && eq.model.v === 2 && eq.model.w === 12 && eq.model.h === 10 && N.runChecks(eq.task, eq.model).pass === true);
+  t('equip(bm): 꼴 · 모범 그림이 runChecks 통과', goodPieces(eq.pieces) && eq.src.join() === 'R,N' && eq.task.checks.length === 65 && bm.build.checks.length === 64 && eq.v === 3 && eq.model.v === 3 && eq.model.w === 16 && eq.model.h === 10 && N.runChecks(eq.task, eq.model).pass === true);
 }
 
 {
-  // 기초 8개: 모범 그림 v 2 · 12 × 10 · 학습자 판 옵션(v 2)으로 정리해도 통과
-  const bad = D.missions.filter(m => {
-    const b = DD.basic(m);
-    const onBoard = N.clean(b.model, { devices: b.devices, pieces: b.pieces.map(p => p.s), w: b.w, h: b.h, src: b.src, v: 2 });
-    return !(b.v === 2 && b.model.v === 2 && b.model.w === 12 && b.model.h === 10 && onBoard.v === 2 && N.runChecks(b.task, onBoard).pass === true);
+  // 기초 8개 · 보온배식대: 모범 그림 v 3 · 16 × 10 · R (0,0) · N (0, 맨 아래 줄) · 학습자 판 옵션으로 정리해도 통과(정본 18.3)
+  const eq0 = DD.equip(bm);
+  const all = D.missions.map(m => ({ n: m.id, b: DD.basic(m) })).concat([{ n: '보온배식대', b: eq0 }]);
+  const bad = all.filter(({ b }) => {
+    const mdl = b.model, onBoard = N.clean(mdl, { devices: b.devices, pieces: b.pieces.map(p => p.s), w: b.w, h: b.h, src: b.src });
+    return !(b.v === 3 && mdl.v === 3 && mdl.w === 16 && mdl.h === 10 && onBoard.v === 3 && N.runChecks(b.task, onBoard).pass === true &&
+      same(mdl.terms, [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 0, y: 9 }]) && same(onBoard.terms, mdl.terms) && same(mdl.dots, []));
   });
-  t('basic 8개: 모범 그림 v 2 · 12 × 10 · clean(v:2) 을 거쳐도 통과', D.missions.length === 8 && bad.length === 0);
+  t('기초 8개 · 보온배식대: 모범 그림 v 3 · 16 × 10 · R (0,0) · N (0, 9) · clean 을 거쳐도 단자째 통과' + (bad.length ? ' — ' + bad.map(x => x.n).join() : ''), D.missions.length === 8 && bad.length === 0);
+  const yMax = m => Math.max(...m.parts.map(p => p.y + (p.d === 'v' ? 1 : 0)), ...m.wires.map(k => +k.split(',')[3]));
+  t('기초 8개 · 보온배식대: N 단자 y 가 그림의 맨 아래 줄(어느 부품 · 선도 그 아래로 안 간다) · 위쪽 R 선 · 아래쪽 N 선', all.every(({ b }) => yMax(b.model) === b.model.terms[1].y &&
+    b.model.wires.includes('0,0,1,0') && (b.model.wires.includes('0,9,1,9') || b.model.parts.some(p => p.x === 1 && p.y === 9 && p.d === 'h'))));
+  t('기초 8개 · 보온배식대: 모든 부하가 같은 높이(N 선 바로 위 줄)', all.every(({ b }) => { const ys = b.model.parts.filter(p => p.s.startsWith('load:')).map(p => p.y); return ys.length > 0 && ys.every(y => y === 8); }));
+  t('기초 8개 · 보온배식대: 접점은 가로(공통 접점) 또는 세로(가지) 부품 · 부하는 세로', all.every(({ b }) => b.model.parts.every(p => p.s.startsWith('load:') ? p.d === 'v' : (p.y === 0 || p.y === 9 ? p.d === 'h' : p.d === 'v'))));
+  const ov = all.map(({ n, b }) => [n, labelOverlaps(b.model, b.devices)]).filter(([, l]) => l.length);
+  t('기초 8개 · 보온배식대: 세로 부품 이름이 다른 이름 · 몸통 · 옆 가지 선과 겹치지 않는다' + (ov.length ? ' — ' + JSON.stringify(ov) : ''), ov.length === 0);
+  // 겹침 시험이 정말 겹침을 잡는지: 가지 두 개를 한 칸으로 붙이면 걸린다
+  const squeezed = JSON.parse(JSON.stringify(DD.basic(D.missions.find(m => m.id === 'm8')).model));
+  squeezed.parts.forEach(p => { if (p.x >= 4) p.x -= 3; });
+  t('겹침 시험: 가지를 이름 폭보다 좁게 붙인 그림은 겹침으로 잡힌다', labelOverlaps(squeezed, DD.basic(D.missions.find(m => m.id === 'm8')).devices).length > 0);
+  // 그리기 판 문장(정본 18.3): 「왼쪽 세로선(전원선)」은 「위쪽 R 전원선」으로, 빈칸 넣기 문장(원본 checks)은 그대로
+  const eqT = DD.equip(bm);
+  const fails = eqT.task.checks.map(c => c.fail || '');
+  t('보온배식대: 그리기 문장은 「위쪽 R 전원선」 · 「왼쪽 세로선」이 남지 않고, 빈칸 넣기 원본 문장은 그대로', fails.every(f => !f.includes('왼쪽 세로선')) && new Set(fails.filter(f => f.includes('위쪽 R 전원선'))).size === 4 &&
+    new Set(bm.build.checks.map(c => c.fail || '').filter(f => f.includes('왼쪽 세로선(전원선)'))).size === 4 && fails.includes('차단기가 내려가 있는데 전원램프가 켜져 있습니다. 차단기는 위쪽 R 전원선에 넣으세요.'));
   // 보온배식대: 모범 그림이 isolate 검사까지 통과 · N 쪽(또는 R 쪽)만 선으로 바꾼 그림은 isolate 문장으로 떨어짐
   const eq = DD.equip(bm);
-  const wireOf = (p) => p.x + ',' + p.y + ',' + p.x + ',' + (p.y + 1);
+  const wireOf = (p) => p.d === 'v' ? p.x + ',' + p.y + ',' + p.x + ',' + (p.y + 1) : p.x + ',' + p.y + ',' + (p.x + 1) + ',' + p.y;
   const without = (pick) => {
     const m = JSON.parse(JSON.stringify(eq.model));
     const p = m.parts.find(pick);
@@ -908,10 +963,10 @@ for (const m of D.missions) {
     return m;
   };
   const isoMsg = eq.task.checks[eq.task.checks.length - 1].fail;
-  const noN = without(p => p.s === 'ELB:a' && p.x === eq.model.w - 1);
-  const noR = without(p => p.s === 'ELB:a' && p.x === 0);
+  const noN = without(p => p.s === 'ELB:a' && p.y === eq.model.h - 1);
+  const noR = without(p => p.s === 'ELB:a' && p.y === 0);
   const rN = N.runChecks(eq.task, noN), rR = N.runChecks(eq.task, noR);
-  t('보온배식대: 모범 그림에 ELB 접점이 R 쪽 · N 쪽 하나씩 있다', eq.model.parts.filter(p => p.s === 'ELB:a').map(p => p.x).sort((a, b) => a - b).join() === '0,11' && eq.pieces.some(p => p.s === 'ELB:a' && p.text === '접점' && p.sub === 'R · N 에 하나씩'));
+  t('보온배식대: 모범 그림에 ELB 접점이 R 선 위 · N 선 위 같은 x 에 하나씩 있다', eq.model.parts.filter(p => p.s === 'ELB:a').map(p => p.x + ',' + p.y).sort().join(' ') === '1,0 1,9' && eq.pieces.some(p => p.s === 'ELB:a' && p.text === '접점' && p.sub === 'R · N 에 하나씩'));
   t('보온배식대: N 쪽 누전차단기 접점을 선으로 바꾸면 isolate 문장으로 떨어짐', rN.pass === false && rN.message === isoMsg && rN.failedIndex === eq.task.checks.length - 1);
   t('보온배식대: R 쪽만 선으로 바꿔도 isolate 문장으로 떨어짐', rR.pass === false && rR.message === isoMsg);
   // 문장 없이 isolate 만 둔 check 는 기본 문장(undefined 가 아니라)
@@ -922,12 +977,29 @@ for (const m of D.missions) {
 }
 {
   // termPoints · clean 의 v 지키기 · reach
-  t('termPoints: v 2 · R N 이면 R 왼쪽 위 · N 오른쪽 위', same(N.termPoints({ v: 2, w: 12, src: ['R', 'N'] }), [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 11, y: 0 }]));
-  t('termPoints: v 1 · v 없음 · R S T N 은 왼쪽 세로 (0, i)', same(N.termPoints({ v: 1, w: 12, src: ['R', 'N'] }), [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 0, y: 1 }]) &&
-    same(N.termPoints({ w: 12, src: ['R', 'N'] }), N.termPoints({ v: 1, w: 12, src: ['R', 'N'] })) &&
+  // termPoints v 3: terms 그대로. 이름 R S T N 만 · 이름 겹침 버림 · 점 겹침 버림 · 정수 아님 버림 · w h 가 있으면 판 밖 버림
+  t('termPoints: v 3 은 terms 그대로(순서 그대로, 판 크기 없으면 판 밖 검사 안 함)', same(N.termPoints({ v: 3, terms: [{ name: 'N', x: 0, y: 9 }, { name: 'R', x: 5, y: 2 }] }), [{ name: 'N', x: 0, y: 9 }, { name: 'R', x: 5, y: 2 }]) &&
+    same(N.termPoints({ v: 3, w: 16, h: 10, terms: [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 0, y: 9 }] }), [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 0, y: 9 }]));
+  t('termPoints: v 3 은 src 를 보지 않는다 · terms 가 없으면 단자 없음', same(N.termPoints({ v: 3, src: ['R', 'S', 'T', 'N'], terms: [{ name: 'R', x: 3, y: 1 }] }), [{ name: 'R', x: 3, y: 1 }]) && same(N.termPoints({ v: 3, src: ['R', 'N'] }), []) &&
+    same(N.termPoints({ v: 3, terms: 'x' }), []));
+  t('termPoints: v 3 은 R S T N 이 아닌 이름 · 같은 이름 · 같은 점 · 정수 아닌 자리 · 판 밖(w h 가 있을 때)을 버린다', same(N.termPoints({ v: 3, w: 6, h: 4, terms: [
+    { name: 'X', x: 1, y: 1 }, { name: 'R', x: 0, y: 0 }, { name: 'R', x: 2, y: 2 }, { name: 'S', x: 0, y: 0 }, { name: 'T', x: 1.5, y: 1 }, { name: 'N', x: 6, y: 0 }, { name: 'N', x: 0, y: 4 }, { name: 'N', x: -1, y: 0 }, null, 'x', { name: 'N', x: 5, y: 3 }
+  ] }), [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 5, y: 3 }]));
+  t('termPoints: 옛 꼴(v 1 · v 없음 · v 2)은 17.3 규칙 그대로', same(N.termPoints({ v: 2, w: 12, src: ['R', 'N'] }), [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 11, y: 0 }]) &&
+    same(N.termPoints({ v: 1, w: 12, src: ['R', 'N'] }), [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 0, y: 1 }]) && same(N.termPoints({ w: 12, src: ['R', 'N'] }), N.termPoints({ v: 1, w: 12, src: ['R', 'N'] })) &&
     same(N.termPoints({ v: 2, w: 12, src: ['R', 'S', 'T', 'N'] }).map(q => [q.x, q.y]), [[0, 0], [0, 1], [0, 2], [0, 3]]));
-  t('clean: v 를 지킨다(opts.v 우선, 없으면 그림의 v 2 만 2, 나머지 1)', N.clean({ v: 2, w: 6, h: 4 }).v === 2 && N.clean({ v: 1, w: 6, h: 4 }).v === 1 && N.clean({ w: 6, h: 4 }).v === 1 &&
-    N.clean({ v: 2, w: 6, h: 4 }, { v: 1 }).v === 1 && N.clean({ w: 6, h: 4 }, { v: 2 }).v === 2 && N.clean({ v: 2, w: 6, h: 4 }, { v: 3 }).v === 2 && N.clean(null).v === 1);
+  // clean: 늘 v 3. 옛 그림(v 1 · v 2)은 그 그림 자신의 w · v · src 로 구한 자리에 단자를 놓는다
+  const cv = N.clean({ v: 2, w: 12, h: 4, src: ['R', 'N'] }, { devices: {}, w: 16, h: 10, src: ['R', 'N'] });
+  t('clean: 늘 v 3 (v 1 · v 2 · v 3 · v 없음 · null 모두)', [{ v: 1, w: 6, h: 4 }, { v: 2, w: 6, h: 4 }, { v: 3, w: 6, h: 4, terms: [] }, { w: 6, h: 4 }, null, '엉터리'].every(d => N.clean(d).v === 3 && N.clean(d, { v: 1 }).v === 3));
+  t('clean: 옛 v 2 그림(w 12 · R N)은 R (0,0) · N (11,0) 에 단자를 놓는다(옵션 판 크기가 더 커도 그림 자신의 w 로)', same(cv.terms, [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 11, y: 0 }]) && cv.w === 16 && cv.h === 10);
+  t('clean: 옛 v 1 그림은 src 순서대로 왼쪽 세로 (0, i) · v 없는 그림도 같다', same(N.clean({ v: 1, w: 6, h: 4, src: ['R', 'S', 'T', 'N'] }, { devices: {}, src: ['R', 'S', 'T', 'N'] }).terms, [{ name: 'R', x: 0, y: 0 }, { name: 'S', x: 0, y: 1 }, { name: 'T', x: 0, y: 2 }, { name: 'N', x: 0, y: 3 }]) &&
+    same(N.clean({ w: 6, h: 4 }, { devices: {} }).terms, [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 0, y: 1 }]));
+  t('clean: opts.src 에 없는 이름의 단자는 버린다(옛 그림도 v 3 그림도)', same(N.clean({ v: 1, w: 6, h: 4, src: ['R', 'S', 'T', 'N'] }, { devices: {}, src: ['R', 'N'] }).terms, [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 0, y: 3 }]) &&
+    same(N.clean({ v: 3, w: 6, h: 4, terms: [{ name: 'R', x: 0, y: 0 }, { name: 'S', x: 0, y: 1 }] }, { devices: {}, src: ['R', 'N'] }).terms, [{ name: 'R', x: 0, y: 0 }]));
+  t('clean: 판 밖 단자 · 점이 겹친 단자 · 이름이 겹친 단자는 버린다', same(N.clean({ v: 3, w: 8, h: 6, terms: [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 9, y: 0 }, { name: 'S', x: 0, y: 0 }, { name: 'R', x: 1, y: 1 }, { name: 'T', x: 2, y: 9 }] }, { devices: {}, w: 6, h: 4, src: ['R', 'S', 'T', 'N'] }).terms, [{ name: 'R', x: 0, y: 0 }]) &&
+    same(N.clean({ v: 3, w: 8, h: 6, terms: [{ name: 'N', x: 7, y: 5 }] }, { devices: {}, w: 6, h: 4 }).terms, []));
+  t('clean: v 3 그림의 단자는 옵션에 판 크기가 안 닿아도 그대로 남고 한 번 더 정리해도 같다', same(N.clean({ v: 3, w: 16, h: 10, src: ['R', 'N'], terms: [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 0, y: 9 }], wires: [], parts: [], dots: [] }, { devices: {} }).terms, [{ name: 'R', x: 0, y: 0 }, { name: 'N', x: 0, y: 9 }]) &&
+    same(N.clean(N.clean(cv, { devices: {}, w: 16, h: 10, src: ['R', 'N'] }), { devices: {}, w: 16, h: 10, src: ['R', 'N'] }), cv));
   const dv = { SW: { kind: 'switch', label: '스위치' }, L: { kind: 'lamp', label: '램프' } };
   const dr = N.fromLayout({ feed: [], rungs: [{ slots: [{ c: 'SW:a', p: null }], loads: ['L'] }] });
   const st = N.initState(dv, {});
@@ -963,8 +1035,27 @@ for (const id of ['cs', 'ds']) {
     const r = N.runTable(w.stages[k + 1].task, w.models[k]);
     t('워크인 ' + id + ': 모범 그림 ' + (k + 1) + ' 은 단계 ' + (k + 2) + ' 에서 떨어진다', r.pass === false && typeof r.message === 'string' && r.message.length > 0);
   }
+  // ①~③ 은 R · N 만 놓고도 넘어간다(전원 넣기 · 채점 전에 요구하는 단자 = 단계의 terms)
+  t('워크인 ' + id + ': 단계가 요구하는 단자 ①~③ R · N, ④ R · S · T · N', w.stages.every((st, k) => Array.isArray(st.terms) && st.terms.join() === (k < 3 ? 'R,N' : 'R,S,T,N')));
+  for (let k = 0; k < 3; k++) {
+    const m = JSON.parse(JSON.stringify(w.models[k]));
+    m.terms = m.terms.filter(x => x.name === 'R' || x.name === 'N');
+    const r = N.runTable(w.stages[k].task, N.clean(m, { devices: w.devices, w: w.w, h: w.h, src: w.src }));
+    t('워크인 ' + id + ': 모범 그림 ' + (k + 1) + ' 은 S · T 단자 없이도 단계 ' + (k + 1) + ' 통과' + (r.pass ? '' : ' — ' + r.message), r.pass === true);
+  }
   const clean = N.clean(w.models[3], { devices: w.devices, w: w.w, h: w.h, src: w.src });
   t('워크인 ' + id + ': 모범 그림 ④ 가 정리(clean)를 거쳐도 그대로', same(clean.parts, w.models[3].parts) && same(clean.wires.slice().sort(), w.models[3].wires.slice().sort()) && same(clean.dots, []));
+  // 정본 18.3: 모범 그림 네 장 모두 v 3 · 단자 R S T N 이 (0,0..3) · 판 안에 다 들어감 · 제어 회로는 주회로 아래(NFB 가 12 줄) · 제어 회로 이름 글자가 안 겹침
+  w.models.forEach((m, k) => {
+    const nfb = m.parts.find(p => p.s === 'NFB:a');
+    const right = Math.max(...m.parts.map(p => { const wd = N.nameWidth(p.s, w.devices); return p.s.startsWith('load3:') ? (p.x + 2) * 32 + 12 : p.d === 'v' ? p.x * 32 + 16 + wd : (p.x + 1) * 32; }));
+    const ctlOv = labelOverlaps(m, w.devices, p => p.y >= 12);
+    t('워크인 ' + id + ': 모범 그림 ' + (k + 1) + ' — v 3 · ' + m.w + ' × ' + m.h + ' · 단자 R S T N (0,0..3) · 제어 회로는 주회로 아래 · 판 안 · 제어 회로 글자 겹침 0' + (ctlOv.length ? ' — ' + ctlOv.join(' / ') : ''),
+      m.v === 3 && m.w === w.w && m.h === w.h && same(m.terms, [{ name: 'R', x: 0, y: 0 }, { name: 'S', x: 0, y: 1 }, { name: 'T', x: 0, y: 2 }, { name: 'N', x: 0, y: 3 }]) && same(m.dots, []) &&
+      !!nfb && nfb.y === 12 && nfb.d === 'h' && m.parts.every(p => p.x >= 0 && p.y >= 0 && p.x < m.w && p.y < m.h) &&
+      m.parts.filter(p => p.s.startsWith('load:') && p.y >= 12).every(p => p.y === Math.max(...m.parts.filter(q => q.s.startsWith('load:') && q.y >= 12).map(q => q.y))) &&
+      (right - 48) / 32 + 1 <= m.w && ctlOv.length === 0);
+  });
   const pieceNames = new Set(w.stages[3].pieces.map(p => p.s));
   t('워크인 ' + id + ': 모범 그림 ④ 의 조각이 모두 ④ 부품 상자에 있다(NFB 2극 · 메인 차단기 · 주접점 포함)', w.models[3].parts.every(p => pieceNames.has(p.s)));
 }

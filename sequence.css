@@ -184,7 +184,7 @@
 .sq-draw-tool:hover:not(:disabled) { border-color: var(--accent); }
 .sq-draw-tool[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-tint); font-weight: 700; }
 .sq-draw-tool:disabled { opacity: .5; cursor: default; }
-.sq-draw-tools .sq-draw-tool:nth-of-type(2) { margin-left: 10px; }
+.sq-draw-tools .sq-draw-zoom { margin-left: 10px; }   /* 크게 · 작게 묶음은 되돌리기 · 지우개와 띄운다 */
 .sq-draw-zl { font-size: .84rem; color: var(--ink-2); min-width: 3.2em; text-align: center; font-variant-numeric: tabular-nums; }
 /* 판 위의 글(안내문 · 읽어 주는 줄)은 높이를 미리 잡아 그리는 도중에 판이 위아래로 움찔하지 않게 한다(좁은 화면은 안내문이 더 길게 접힌다) */
 .sq-draw-note { min-height: 3.4em; }
@@ -197,6 +197,7 @@
 .sq-draw-del { position: absolute; z-index: 2; font: inherit; font-size: .88rem; font-weight: 700; padding: 5px 12px; border: 1px solid var(--accent); border-radius: var(--radius); background: #fff; color: var(--accent-text); cursor: pointer; transition: background-color .15s; }
 .sq-draw-del:hover { background: var(--accent-tint); }
 .sq-draw-svg { touch-action: manipulation; cursor: crosshair; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }   /* 길게 눌러도 글자 고르기 · 메뉴가 안 뜨게 */
+.sq-draw-svg.sq-draw-erasing { touch-action: none; cursor: cell; }   /* 지우개(정본 20절): 판 위를 문지르면 화면이 밀리지 않고 지운다 */
 /* 판 안 도형은 누름을 받지 않는다(자리는 좌표로 찾음). 손가락이 단자 · 선 위에서 시작하면 그 도형이 끌기 중에 다시 그려져
    문서에서 떨어지고, 그 뒤 touchmove 가 판까지 안 와서 스크롤을 막지 못하던 것을 막는다 */
 .sq-draw-svg > g { pointer-events: none; }

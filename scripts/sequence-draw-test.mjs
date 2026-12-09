@@ -418,21 +418,21 @@ t('멈춤: 선만 네 칸 지나가는 점도 선이 있으니 멈춘다', ops.a
 
 // 칸 고르기: 선 · 부품 · 3상 부하 몸통
 let pk = ops.pickAt(sx, DEVS, CELL(2, 1, 'v'));
-t('고르기: 선이 있는 칸 → 그 칸이 든 선 한 줄', same(pk, { kind: 'run', x: 2, y: 1, dir: 'v', keys: ['2,1,2,2', '2,2,2,3'] }));
+t('고르기: 선이 있는 칸 → 누른 그 한 칸(정본 20절)', same(pk, { kind: 'cell', x: 2, y: 1, dir: 'v' }));
 t('고르기: 선도 부품도 없는 칸 → 없음', ops.pickAt(sx, DEVS, CELL(5, 4, 'h')) === null && ops.pickAt(sx, DEVS, null) === null);
 t('고르기: 부품이 있는 칸 → 부품 번호', same(ops.pickAt(sp1, DEVS, CELL(3, 3, 'h')), { kind: 'part', i: 0 }));
 let cb3 = place(E(), 'CB3:a', CELL(1, 1, 'h')).drawing;
 t('고르기: 다극 부품은 어느 극 칸을 눌러도 같은 부품', same(ops.pickAt(cb3, DEVS, CELL(1, 3, 'h')), { kind: 'part', i: 0 }));
 t('고르기: 3상 부하는 U · V · W 점이나 부품 번호로 고른다', same(ops.pickAt(sp3, DEVS, PT(3, 4)), { kind: 'part', i: 0 }) && same(ops.pickAt(sp3, DEVS, { kind: 'part', i: 0 }), { kind: 'part', i: 0 }) && ops.pickAt(sp3, DEVS, { kind: 'part', i: 5 }) === null && ops.pickAt(sp3, DEVS, PT(5, 4)) === null);
 r = ops.erase(sx, DEVS, ops.pickAt(sx, DEVS, CELL(2, 1, 'v')));
-t('고르기: 고른 선 한 줄을 지우면 그 줄이 통째로 사라짐', r.changed && same(r.drawing.wires, []));
+t('고르기: 고른 선 한 칸을 지우면 그 칸만 사라지고 이어진 칸은 남음', r.changed && same(r.drawing.wires, ['2,2,2,3']));
 r = ops.erase(sp3, DEVS, ops.pickAt(sp3, DEVS, PT(2, 4)));
 t('고르기: 고른 3상 부하를 지우면 부품이 사라짐', r.changed && r.drawing.parts.length === 0);
 r = ops.erase(cb3, DEVS, ops.pickAt(cb3, DEVS, CELL(1, 2, 'h')));
 t('고르기: 고른 다극 부품을 지우면 통째로 사라짐', r.changed && r.drawing.parts.length === 0);
 let bx = ops.pickBox(sx, DEVS, { kind: 'cell', x: 2, y: 1, dir: 'v' });
 t('고르기: 테두리는 칸을 감싸는 사각형(viewBox 좌표)', bx && bx.x < 56 + 2 * 32 && bx.x + bx.w > 56 + 2 * 32 && bx.y < 30 + 32 && bx.y + bx.h > 30 + 64);
-t('고르기: 한 줄의 자리는 누른 칸(지우기 단추를 그 옆에 띄움)', same(ops.pickBox(sx, DEVS, pk), bx));
+t('고르기: 고른 선 칸의 테두리 = 그 칸(지우기 단추를 그 옆에 띄움)', same(ops.pickBox(sx, DEVS, pk), bx));
 let bxp = ops.pickBox(cb3, DEVS, { kind: 'part', i: 0 });
 t('고르기: 다극 부품의 테두리는 세 극을 모두 감쌈', bxp && bxp.y < 30 + 32 && bxp.y + bxp.h > 30 + 3 * 32 && ops.pickBox(sx, DEVS, null) === null && ops.pickBox(sx, DEVS, { kind: 'part', i: 3 }) === null);
 let bxl = ops.pickBox(sp3, DEVS, { kind: 'part', i: 0 });
@@ -501,28 +501,42 @@ lr = place(lr, 'SW1:a', CELL(3, 2, 'h')).drawing;
 const lrNo = place(wire(E(), [2, 2], [3, 2]).drawing, 'SW1:a', CELL(3, 2, 'h')).drawing;
 t('글자 자리: 위로 간 단자 글자를 피해 부품 이름이 아래, 단자가 없으면 위', lr.parts.length === 1 && ops.labelSides(lr, DEVS)[0] === true && lrNo.parts.length === 1 && !ops.labelSides(lrNo, DEVS)[0]);
 
-// (더) 선 한 줄 고르기(정본 18.1): 꺾임은 지나감 · T자 · 접속점 · 부품 끝 · 단자 · 선 끝에서 멈춤 · 교차는 곧게
-const RUN = (d, x, y, dir) => (ops.wireRun(d, DEVS, (dir === 'v' ? [x, y, x, y + 1] : [x, y, x + 1, y]).join(',')) || []).slice().sort();
+// (더) 선 한 칸 지우기 · 지우개(정본 20절): 누른 칸만, 문지른 칸만 지운다
+const P = (x, y) => ({ x: 56 + x * 32, y: 30 + y * 32 });   // 점 (x, y) 의 판 좌표(viewBox)
 const srt = (a) => a.slice().sort();
-let rL = ops.lWire(E(), [1, 1], [4, 3], DEVS).drawing;   // (1,1)→(4,1)→(4,3) 꺾인 한 줄
-t('한 줄: 꺾인 곳은 지나가 끝에서 끝까지(5칸)', same(RUN(rL, 2, 1, 'h'), srt(rL.wires)) && rL.wires.length === 5);
+let rL = ops.lWire(E(), [1, 1], [4, 3], DEVS).drawing;   // (1,1)→(4,1)→(4,3) 꺾인 선 5칸
+t('한 칸: 꺾인 선의 한 칸을 지우면 그 칸만 빠지고 나머지 4칸은 남음', rL.wires.length === 5 && (r = ops.erase(rL, DEVS, ops.pickAt(rL, DEVS, CELL(2, 1, 'h'))), r.changed && same(srt(r.drawing.wires), srt(['1,1,2,1', '3,1,4,1', '4,1,4,2', '4,2,4,3']))));
 let rT = wire(wire(E(), [0, 2], [6, 2]).drawing, [3, 2], [3, 5]).drawing;   // T자: (3,2) 에서 아래로 갈라짐
-t('한 줄: T자(선 셋)에서 멈춤 — 왼쪽 세 칸만', same(RUN(rT, 1, 2, 'h'), srt(['0,2,1,2', '1,2,2,2', '2,2,3,2'])));
-t('한 줄: T자 아래 가지는 가지만', same(RUN(rT, 3, 3, 'v'), srt(['3,2,3,3', '3,3,3,4', '3,4,3,5'])));
-t('한 줄: 접속점 없는 교차는 곧게 지나감(가로 줄만 통째로)', same(RUN(X, 0, 2, 'h'), srt(['0,2,1,2', '1,2,2,2', '2,2,3,2', '3,2,4,2'])) && same(RUN(X, 2, 0, 'v'), srt(['2,0,2,1', '2,1,2,2', '2,2,2,3', '2,3,2,4'])));
-t('한 줄: 접속점에서는 멈춤', same(RUN(DX, 0, 2, 'h'), srt(['0,2,1,2', '1,2,2,2'])));
+r = ops.rub(rL, DEVS, { x: P(1, 1).x + 4, y: P(1, 1).y }, { x: P(3, 1).x - 4, y: P(3, 1).y });
+t('지우개: 선을 따라 문지른 두 칸만 지우고 꺾인 뒤쪽은 남음', r.changed && same(srt(r.drawing.wires), srt(['3,1,4,1', '4,1,4,2', '4,2,4,3'])));
+r = ops.rub(rL, DEVS, P(1, 1), P(4, 1));
+t('지우개: 중간 짚음 없이 한 번에 세 칸을 끌어도 셋 다 지움(꺾인 뒤 세로 두 칸은 남음)', r.changed && same(srt(r.drawing.wires), srt(['4,1,4,2', '4,2,4,3'])));
+r = ops.rub(ops.rub(rL, DEVS, P(1, 1), { x: P(2, 1).x + 16, y: P(2, 1).y }).drawing, DEVS, { x: P(2, 1).x + 16, y: P(2, 1).y }, P(4, 1), rL);
+t('지우개: 끄는 도중 두 번에 나눠 지워도(시작 판 기준) 한 번에 끈 것과 같음', r.changed && same(srt(r.drawing.wires), srt(['4,1,4,2', '4,2,4,3'])));
+r = ops.rub(rT, DEVS, P(3, 2), { x: P(3, 2).x, y: P(3, 4).y + 4 });
+t('지우개: T자 아래 가지를 세로로 문지르면 그 가지만(가로선은 남음)', r.changed && same(srt(r.drawing.wires), srt(['0,2,1,2', '1,2,2,2', '2,2,3,2', '3,2,4,2', '4,2,5,2', '5,2,6,2', '3,4,3,5'])));
+t('지우개: 갈림점 바로 위만 누르면 어느 칸인지 모호해 아무것도 안 지움', !ops.rub(rT, DEVS, P(3, 2), { x: P(3, 2).x + 3, y: P(3, 2).y + 3 }).changed);
+const rEmpty = ops.rub(rT, DEVS, { x: P(0, 3).x + 16, y: P(0, 3).y + 16 }, { x: P(2, 4).x + 16, y: P(2, 4).y + 16 });
+t('지우개: 선이 없는 빈 곳을 문지르면 바뀐 것 없음', !rEmpty.changed && rEmpty.drawing === rT);
+const hLine = wire(E(), [0, 2], [6, 2]).drawing;   // 가로선 하나
+const cross = (dx) => ops.rub(hLine, DEVS, { x: P(3, 2).x + dx, y: P(3, 1).y }, { x: P(3, 2).x + dx, y: P(3, 3).y });   // 점 (3,2) 옆을 세로로 가로지름
+t('지우개: 점 가까이(옆 0 · 3 · 5)를 세로로 가로질러도 가로선 한 칸을 지움', [0, 3, 5].every((dx) => { const q = cross(dx); return q.changed && same(srt(q.drawing.wires), srt(hLine.wires.filter((k) => k !== '3,2,4,2'))); }));
+t('지우개: 점 왼쪽 3 을 가로지르면 왼쪽 칸을 지움', (() => { const q = cross(-3); return q.changed && same(srt(q.drawing.wires), srt(hLine.wires.filter((k) => k !== '2,2,3,2'))); })());
+r = ops.rub(rT, DEVS, { x: P(2, 3).x + 16, y: P(3, 3).y + 3 }, { x: P(3, 3).x + 16, y: P(3, 3).y + 3 });
+t('지우개: 세로선의 점 바로 아래(3)를 가로로 가로질러도 세로 한 칸을 지움', r.changed && same(srt(r.drawing.wires), srt(rT.wires.filter((k) => k !== '3,3,3,4'))));
+t('지우개가 지울 것: 점 바로 위는 없음 · 선 칸 · 빈 칸은 없음 · 판 밖은 없음', ops.rubTarget(rT, DEVS, P(3, 2)) === null && same(ops.rubTarget(rT, DEVS, { x: P(1, 2).x + 16, y: P(1, 2).y }), { kind: 'cell', x: 1, y: 2, dir: 'h' }) && ops.rubTarget(rT, DEVS, { x: P(1, 4).x + 16, y: P(1, 4).y }) === null && ops.rubTarget(rT, DEVS, { x: -200, y: -200 }) === null);
 let rP = place(wire(E(), [0, 1], [6, 1]).drawing, 'SW1:a', CELL(3, 1, 'h')).drawing;   // 선 – 스위치 – 선
-t('한 줄: 부품 끝에서 멈춤(스위치 양쪽은 다른 줄)', same(RUN(rP, 0, 1, 'h'), srt(['0,1,1,1', '1,1,2,1', '2,1,3,1'])) && same(RUN(rP, 5, 1, 'h'), srt(['4,1,5,1', '5,1,6,1'])));
+r = ops.rub(rP, DEVS, { x: P(2, 1).x + 10, y: P(2, 1).y }, { x: P(5, 1).x - 10, y: P(5, 1).y });
+t('지우개: 지나간 자리의 부품도 지움(선 – 스위치 – 선)', r.changed && r.drawing.parts.length === 0 && same(srt(r.drawing.wires), srt(['0,1,1,1', '1,1,2,1', '5,1,6,1'])));
 let rR = wire(ET([['R', 2, 0]]), [0, 0], [5, 0]).drawing;
-t('한 줄: 전원 단자 점에서 멈춤', same(RUN(rR, 0, 0, 'h'), srt(['0,0,1,0', '1,0,2,0'])) && same(RUN(rR, 4, 0, 'h'), srt(['2,0,3,0', '3,0,4,0', '4,0,5,0'])));
-let rLoop = ops.lWire(ops.lWire(E(), [1, 1], [3, 3], DEVS).drawing, [3, 3], [1, 1], DEVS).drawing;   // 닫힌 네모(멈출 곳 없음)
-t('한 줄: 닫힌 네모도 멈춤(같은 칸을 두 번 넣지 않음)', RUN(rLoop, 1, 1, 'h').length === rLoop.wires.length && rLoop.wires.length === 8);
-t('한 줄: 선이 없는 칸은 빈 목록', same(ops.wireRun(E(), DEVS, '1,1,2,1'), []));
-r = ops.erase(rT, DEVS, { kind: 'run', x: 1, y: 2, dir: 'h' });
-t('한 줄 지우기: 그 줄만 지우고 나머지 선은 남음', r.changed && same(srt(r.drawing.wires), srt(['3,2,4,2', '4,2,5,2', '5,2,6,2', '3,2,3,3', '3,3,3,4', '3,4,3,5'])));
-r = ops.erase(DX, DEVS, { kind: 'run', x: 0, y: 2, dir: 'h' });
-t('한 줄 지우기: 접속점에 닿은 줄을 지우면 접속점도 빠짐', r.changed && same(r.drawing.dots, []) && r.drawing.wires.length === 6);
-t('한 줄 지우기: 선이 없는 칸은 바뀐 것 없음', !ops.erase(E(), DEVS, { kind: 'run', x: 1, y: 1, dir: 'h' }).changed);
+r = ops.rub(rR, DEVS, P(0, 0), P(5, 0));
+t('지우개: 전원 단자는 지우지 않음(선만 다 지워지고 R 은 남음)', r.changed && same(r.drawing.wires, []) && same(r.drawing.terms, [{ name: 'R', x: 2, y: 0 }]));
+r = ops.rub(sp3, DEVS, { x: P(2, 4).x, y: P(2, 4).y + 26 }, { x: P(2, 4).x, y: P(2, 4).y + 26 });
+t('지우개: 3상 부하 몸통을 누르면 그 부하를 지움', r.changed && r.drawing.parts.length === 0);
+r = ops.rub(DX, DEVS, { x: P(1, 2).x + 4, y: P(1, 2).y }, { x: P(2, 2).x - 8, y: P(2, 2).y });
+t('지우개: 접속점에 닿은 칸을 지우면 접속점도 빠짐(나머지 7칸은 남음)', r.changed && same(r.drawing.dots, []) && r.drawing.wires.length === DX.wires.length - 1);
+t('지우개: 판 · 자리가 없으면 바뀐 것 없음', !ops.rub(rT, DEVS, null, P(1, 1)).changed && !ops.rub(rT, DEVS, P(1, 1), null).changed);
+t('칸 찾기: 선에서 13 넘게 떨어지면 칸이 아님(누를 때 · 지울 때 같은 폭)', same(ops.cellNear(E(), { x: P(1, 1).x + 16, y: P(1, 1).y + 12 }, 13), { kind: 'cell', x: 1, y: 1, dir: 'h' }) && ops.cellNear(E(), { x: P(1, 1).x + 16, y: P(1, 1).y + 15 }, 13) === null);
 
 // (러) 전원 단자 놓기 · 옮기기 · 지우기(정본 18.2)
 r = ops.placeTerm(E(), DEVS, 'R', 0, 0);

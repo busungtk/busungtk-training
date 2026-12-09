@@ -579,5 +579,15 @@ t('단자: 요구 이름을 주면 그 이름만 모자람으로 셈(워크인 �
   t('저장값이 배열이면 단자 없는 빈 판(그리기 · 계산 쪽 같음)', [[], [1, 2]].every((raw) => same(ops.cleanDrawing(raw, o).terms, []) && cn(N.clean(raw, o)) === cn(ops.cleanDrawing(raw, o))));
 }
 
+// 선 위를 눌러도 선 긋기(정본 21절): 누른 자리 → 그 선에서 가장 가까운 점
+const WP = (d, b) => ops.wirePointAt(d, b);
+t('선 위 누르기: 가로선 한 칸 왼쪽 쪽 · 오른쪽 쪽은 각각 가까운 끝 점', same(WP(hLine, { x: P(1, 2).x + 10, y: P(1, 2).y }), PT(1, 2)) && same(WP(hLine, { x: P(1, 2).x + 20, y: P(1, 2).y + 6 }), PT(2, 2)));
+t('선 위 누르기: 세로선(T자 아래 가지)도 가까운 점', same(WP(rT, { x: P(3, 3).x - 5, y: P(3, 3).y + 10 }), PT(3, 3)) && same(WP(rT, { x: P(3, 4).x + 4, y: P(3, 4).y + 20 }), PT(3, 5)));
+t('선 위 누르기: 선에서 13 넘게 떨어지면 · 빈 칸 · 판 밖 · 빈 값은 없음', WP(hLine, { x: P(1, 2).x + 16, y: P(1, 2).y + 14 }) === null && WP(rT, { x: P(1, 4).x + 16, y: P(1, 4).y }) === null && WP(hLine, { x: -200, y: -200 }) === null && WP(null, P(1, 2)) === null && WP(hLine, null) === null);
+t('선 위 누르기: 부품 칸은 선이 아님(부품은 고르기)', WP(rP, { x: P(3, 1).x + 16, y: P(3, 1).y }) === null && same(WP(rP, { x: P(1, 1).x + 20, y: P(1, 1).y }), PT(2, 1)));
+t('선 위 누르기: 선 끝 점 바로 위(왼쪽에만 선)도 그 점', same(WP(hLine, P(6, 2)), PT(6, 2)) && same(WP(rT, P(3, 5)), PT(3, 5)));
+r = ops.lWire(hLine, [2, 2], [2, 4], DEVS);
+t('선 위 누르기: 고른 점에서 아래로 그으면 가로선에 T자로 붙음(가로선은 그대로)', r.changed && hLine.wires.every((k) => r.drawing.wires.indexOf(k) >= 0) && r.drawing.wires.indexOf('2,2,2,3') >= 0 && r.drawing.wires.indexOf('2,3,2,4') >= 0);
+
 console.log('통과 ' + pass + ' / 전체 ' + total);
 if (pass !== total) process.exit(1);

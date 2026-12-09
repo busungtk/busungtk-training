@@ -39,8 +39,8 @@ var BTSeqDraw = (function () {
     totalParts: '부품은 모두 24개까지입니다.',
     saveFull: '저장은 20개까지입니다. 안 쓰는 회로를 지운 뒤 저장하세요.',
     confirmReset: '판을 비우고 바꿀까요?',
-    noteWire: '점에서 끌면 선이 그어집니다. 점을 하나씩 눌러도 이어지고, 선이나 부품이 있는 점에 닿으면 멈춥니다. 선 · 부품 · 단자 글자를 누르면 골라서 지울 수 있습니다. 선은 누른 한 칸만 골라집니다. 여러 칸은 「지우개」를 켜고 문지르세요.',
-    noteWireTouch: '점을 잠깐 누르고 있다가 끌면 선이 그어집니다. 점을 하나씩 눌러도 이어지고, 선이나 부품이 있는 점에 닿으면 멈춥니다. 선 · 부품 · 단자 글자를 누르면 골라서 지울 수 있습니다. 선은 누른 한 칸만 골라집니다. 여러 칸은 「지우개」를 켜고 문지르세요.',
+    noteWire: '점이나 선 위에서 끌면 선이 그어집니다(선 위면 가장 가까운 점부터). 점 · 선을 하나씩 눌러도 이어지고, 선이나 부품이 있는 점에 닿으면 멈춥니다. 부품 · 단자 글자를 누르면 골라서 지울 수 있습니다. 선은 「지우개」를 켜고 누르거나 문질러 지웁니다.',
+    noteWireTouch: '점이나 선 위를 잠깐 누르고 있다가 끌면 선이 그어집니다(선 위면 가장 가까운 점부터). 점 · 선을 하나씩 눌러도 이어지고, 선이나 부품이 있는 점에 닿으면 멈춥니다. 부품 · 단자 글자를 누르면 골라서 지울 수 있습니다. 선은 「지우개」를 켜고 누르거나 문질러 지웁니다.',
     notePart: '넣을 칸(선 한 칸)을 누르세요. 넣으면 다시 선 긋기로 돌아갑니다.',
     notePart3: '넣을 점을 누르세요. 가로로 이웃한 점 세 개에 놓이고 넣으면 다시 선 긋기로 돌아갑니다.',
     noteTerm: '단자를 놓을 점을 누르세요. 놓으면 다시 선 긋기로 돌아갑니다.',
@@ -61,7 +61,7 @@ var BTSeqDraw = (function () {
     eraseOn: '지우개를 켰습니다.',
     eraseOff: '지우개를 껐습니다.',
     eraseKey: '지우개는 마우스 · 손가락으로 씁니다. 키보드로는 Shift 와 화살표로 칸을 골라 Delete 로 지웁니다.',
-    boardLabel: '회로 그리기 판. 점에서 끌거나 점을 눌러 선을 긋습니다. 화살표로 점을 옮기고 Enter 로 누릅니다. Shift 와 화살표는 그 칸을 고릅니다. 부품이나 단자를 골라 두었으면 그 칸이나 점에 넣습니다. 고른 것은 Delete 로 지우고, 단자 점에서 Delete 를 누르면 그 단자를 지웁니다.'
+    boardLabel: '회로 그리기 판. 점이나 선 위에서 끌거나 눌러 선을 긋습니다. 화살표로 점을 옮기고 Enter 로 누릅니다. Shift 와 화살표는 그 칸을 고릅니다. 부품이나 단자를 골라 두었으면 그 칸이나 점에 넣습니다. 고른 것은 Delete 로 지우고, 단자 점에서 Delete 를 누르면 그 단자를 지웁니다.'
   };
   // 「R · N 을」 · 「R · S · T 를」: 끝 글자 읽는 소리로 을 · 를
   function namesObj(list) {
@@ -686,6 +686,17 @@ var BTSeqDraw = (function () {
     });
     return best;
   }
+  // 선 위를 누른 자리 b → 그 선에서 가장 가까운 점 { kind: 'pt', x, y } | null (정본 21절 — 선 위를 눌러도 선 긋기가 시작된다).
+  // 가로 줄(선에서 RUB_TOL 안쪽)이나 세로 줄 가운데 실제로 선이 든 칸 위면, 가장 가까운 점은 어느 쪽이든 반올림한 점 하나다.
+  // 점 바로 위(정수 자리)면 그 점 양쪽 칸을 다 본다. 부품 칸은 보지 않는다(부품은 누르면 고르기)
+  function wirePointAt(d, b) {
+    if (!d || !b) return null;
+    var fx = (b.x - OX) / STEP, fy = (b.y - OY) / STEP, gx = Math.round(fx), gy = Math.round(fy);
+    function has(x, y, dir) { return d.wires.indexOf(ckey(cellFrom(x, y, dir))) >= 0; }
+    var onH = Math.abs(fy - gy) * STEP <= RUB_TOL && (has(Math.floor(fx), gy, 'h') || has(Math.ceil(fx) - 1, gy, 'h'));
+    var onV = Math.abs(fx - gx) * STEP <= RUB_TOL && (has(gx, Math.floor(fy), 'v') || has(gx, Math.ceil(fy) - 1, 'v'));
+    return (onH || onV) ? { kind: 'pt', x: gx, y: gy } : null;
+  }
   // 지우개(정본 20절): 판 좌표 a 에서 b 까지 문지른 자리의 선 칸과 부품을 지운다. 전원 단자는 지우지 않는다.
   // 빨리 끌어 움직임 사이가 멀어도 RUB_GAP 마다 짚어 칸을 건너뛰지 않는다.
   // 무엇을 지울지는 끌기를 시작한 판(base, 없으면 d)을 보고 고른다 — 방금 지운 칸 옆의 다른 선이 「가장 가까운 선」이 되어 딸려 지워지지 않게
@@ -947,7 +958,7 @@ var BTSeqDraw = (function () {
   var ops = {
     emptyDrawing: emptyDrawing, cleanDrawing: cleanDrawing, clean: clean,
     toggleDot: toggleDot, addWire: addWire, lWire: lWire, autoStop: autoStop, pickAt: pickAt, pickBox: pickBox, labelBelow: labelBelow, labelSides: labelSides,
-    termPoints: termPts, termPointsLocal: termPointsLocal, termLabel: termLabel, rub: rub, rubTarget: rubTarget, cellNear: cellNear, placeTerm: placeTerm, missingTerms: missingTerms,
+    termPoints: termPts, termPointsLocal: termPointsLocal, termLabel: termLabel, rub: rub, rubTarget: rubTarget, cellNear: cellNear, wirePointAt: wirePointAt, placeTerm: placeTerm, missingTerms: missingTerms,
     copyD: copyD, placePart: placePart, erase: erase, pushUndo: pushUndo, popUndo: popUndo,
     partSpan: partSpan, partCells: partCells, partPoints: partPoints, describe: describe, hints: hints,
     partTypes: function () { return typeTable().list; }, addPart: addPart, removePart: removePart, devicesOf: devicesOf,
@@ -1474,14 +1485,15 @@ var BTSeqDraw = (function () {
     function selOnPoint() { return !!selTerm() || selIsLoad3(); }   // 점에 놓는 조각(단자 · 3상 부하)
 
     // 점을 눌렀을 때(움직이지 않고 뗀 것 · 키보드)
-    function pointTap(x, y) {
+    function pointTap(x, y, viaWire) {
       cursor = { x: x, y: y };
       picked = null;
       if (mode === 'live') { probe(x, y); return; }
       if (frozen()) return;
       var p = [x, y];
-      // 네 방향 선이 만나는 점은 늘 접속점 찍기 · 빼기(이어 긋던 중이어도 — 거기로 긋는 선은 이미 다 있다)
-      if (fourWires(drawing.wires, x, y)) { start = null; commit(toggleDot(drawing, x, y)); paintOverlay(); return; }
+      // 네 방향 선이 만나는 점은 늘 접속점 찍기 · 빼기(이어 긋던 중이어도 — 거기로 긋는 선은 이미 다 있다).
+      // 다만 선 한가운데를 눌러 가장 가까운 점으로 온 것(viaWire)은 찍지 않는다 — 점에서 떨어진 손이 이음 · 안 이음을 바꾸지 않게(정본 21절)
+      if (!viaWire && fourWires(drawing.wires, x, y)) { start = null; commit(toggleDot(drawing, x, y)); paintOverlay(); return; }
       if (!start) {
         start = p; paintOverlay(); return;
       }
@@ -1551,12 +1563,25 @@ var BTSeqDraw = (function () {
       return hit;
     }
     function pickTarget(b) { return pickAt(drawing, devices, termHit(b) || load3Body(b) || nearCell(b, true)); }
-    // 선 위를 눌렀을 때: 점에서 6 안쪽만 점으로 본다(정본 18.1 — 칸 32 가운데 20을 선으로). 점을 하나씩 눌러 잇는 중이면 지금처럼 12
-    function onWire(b, pk) { return !!pk && pk.kind === 'cell' && !start && !nearPoint(b, 6); }
+    // 선 위를 누른 자리 → 그 선에서 가장 가까운 점(정본 21절 — 선 위를 눌러도 선 긋기). 단자 글자 · 부품 위는 아님(그것은 고르기)
+    function wireStart(b) {
+      if (termHit(b)) return null;
+      var pk = pickAt(drawing, devices, load3Body(b) || nearCell(b, true));
+      if (pk && pk.kind === 'part') return null;
+      return wirePointAt(drawing, b);
+    }
+    // 누른 자리에서 선이 시작될 점 → { x, y, wire } | null. 선 위면 점에서 6 안쪽만 그 점을 누른 것(정본 18.1)이고
+    // 그 밖은 선 위를 누른 것(wire — 네 방향 접속점을 바꾸지 않음). 선이 없으면 지금처럼 점에서 12 안쪽
+    function startPoint(b) {
+      var w = wireStart(b);
+      if (w && !nearPoint(b, 6)) return { x: w.x, y: w.y, wire: true };
+      var p = nearPoint(b, 12);
+      return p ? { x: p.x, y: p.y, wire: false } : null;
+    }
     function focusSvg() { try { svg.focus({ preventScroll: true }); } catch (e1) {} }
 
-    // 짧게 눌렀다 뗀 것(탭). from = 누른 자리의 점(있으면)
-    function tapAt(b, from) {
+    // 짧게 눌렀다 뗀 것(탭). from = 누른 자리의 점(있으면), fromWire = 그 점이 선 위를 눌러 고른 점인지
+    function tapAt(b, from, fromWire) {
       if (mode === 'live') {
         var lp = from ? { x: from[0], y: from[1] } : nearPoint(b, 16);
         if (lp) { focusSvg(); pointTap(lp.x, lp.y); }
@@ -1572,11 +1597,10 @@ var BTSeqDraw = (function () {
       // 단자 이름 글자 → 단자 고르기(글자 상자는 점에서 8 넘게 떨어져 있어 점 6 안쪽 탭은 늘 점 = 선 시작)
       var th = termHit(b);
       if (th) { pickTap(pickAt(drawing, devices, th)); return; }
-      var pk = pickAt(drawing, devices, load3Body(b) || nearCell(b, true));
-      if (onWire(b, pk)) { pickTap(pk); return; }
-      var pt = from ? { x: from[0], y: from[1] } : nearPoint(b, 12);
-      if (pt) { pointTap(pt.x, pt.y); announce(); return; }
-      pickTap(pk);
+      // 점이나 선 위면 거기서 선 긋기(startPoint). 둘 다 아니면 부품 고르기(빈 곳이면 고르기 풀기)
+      var pt = from ? { x: from[0], y: from[1], wire: !!fromWire } : startPoint(b);
+      if (pt) { pointTap(pt.x, pt.y, pt.wire); announce(); return; }
+      pickTap(pickAt(drawing, devices, load3Body(b) || nearCell(b, true)));
     }
     // 지우개가 지울 것: 선 칸은 그 칸, 부품은 테두리 → hover 꼴
     function rubHover(b) {   // rub 과 같은 rubTarget 으로 — 강조된 것이 곧 지워질 것
@@ -1594,12 +1618,10 @@ var BTSeqDraw = (function () {
         var tp = pickAt(drawing, devices, th);
         return tp ? { kind: 'term', x: tp.x, y: tp.y, box: pickBox(drawing, devices, tp) } : null;
       }
-      var tg = load3Body(b) || nearCell(b, true);
-      var pk = pickAt(drawing, devices, tg);
-      if (onWire(b, pk)) return pk;
-      var pt = nearPoint(b, 12);
+      var pt = nearPoint(b, 12) || wireStart(b);   // 누르면 선이 시작될 점
       if (pt) return pt;
-      return pk && tg.kind === 'cell' ? tg : null;
+      var tg = load3Body(b) || nearCell(b, true);
+      return tg && tg.kind === 'cell' && pickAt(drawing, devices, tg) ? tg : null;
     }
     function hkey(t) { return t ? t.kind + t.x + ',' + t.y + (t.dir || '') : ''; }
     function cancelDown() {
@@ -1626,9 +1648,19 @@ var BTSeqDraw = (function () {
       if (r.changed) { down.work = r.drawing; down.changed = true; paintContent(); }
     }
 
-    // 끌어서 선: 점에서 12 이내에서 누르면 시작. 움직일 때마다 가장 가까운 점(14 이내)까지 L자로 잇는다
+    // 끌어서 선: 점에서 12 이내나 선 위(가장 가까운 점)에서 누르면 시작. 움직일 때마다 가장 가까운 점(14 이내)까지 L자로 잇는다
+    // 선 위에서 누른 끌기(정본 21.4): 누른 자리가 시작 점에서 16 까지 비켜 있어, 곧게 끌어도 점 14 안에 안 들어올 수 있다.
+    // 지금 점의 세로줄(옆으로 18 안쪽)이나 가로줄(위아래 18 안쪽)을 따라 다음 점에 14 안쪽이면 잡는다 — 칸 한가운데를 눌러 곧게 내려도 선이 생기게.
+    // 줄에서 비켜 난 쪽(옆 점)은 지금처럼 점 14 안쪽이어야 해서, 한가운데에서 손이 조금 흔들려도 옆으로 선이 생기지 않는다
+    function straightNext(b) {
+      var lx = down.last[0], ly = down.last[1], fx = (b.x - OX) / STEP, fy = (b.y - OY) / STEP;
+      var gx = Math.round(fx), gy = Math.round(fy), c = null;
+      if (Math.abs(fx - lx) * STEP <= 18 && gy !== ly && Math.abs(fy - gy) * STEP <= 14) c = { x: lx, y: gy };
+      else if (Math.abs(fy - ly) * STEP <= 18 && gx !== lx && Math.abs(fx - gx) * STEP <= 14) c = { x: gx, y: ly };
+      return c && c.x >= 0 && c.y >= 0 && c.x < drawing.w && c.y < drawing.h ? c : null;
+    }
     function dragTo(b) {
-      var q = nearPoint(b, 14);
+      var q = nearPoint(b, 14) || (down.fromWire ? straightNext(b) : null);
       if (!q || (q.x === down.last[0] && q.y === down.last[1])) return;
       down.moved = true;
       var r = lWire(down.work || drawing, down.last, [q.x, q.y], devices);
@@ -1651,8 +1683,9 @@ var BTSeqDraw = (function () {
         paintOverlay();
         return;
       }
-      var q = (mode === 'edit' && !sel) ? nearPoint(b, 12) : null;
-      down = { id: e.pointerId, cx: e.clientX, cy: e.clientY, moved: false, from: q ? [q.x, q.y] : null, last: q ? [q.x, q.y] : null, work: null, changed: false,
+      // 점(12 안쪽)이나 선 위(가장 가까운 점, 정본 21절)에서 누르면 거기서 선을 끌 수 있다
+      var q = (mode === 'edit' && !sel) ? startPoint(b) : null;
+      down = { id: e.pointerId, cx: e.clientX, cy: e.clientY, moved: false, from: q ? [q.x, q.y] : null, fromWire: !!q && q.wire, last: q ? [q.x, q.y] : null, work: null, changed: false,
         touch: touch, armed: !touch, scroll: false, timer: 0 };
       // 늘 붙잡는다 — 판 밖에서 떼어도 pointerup 이 와서 누름 상태가 남지 않게
       try { svg.setPointerCapture(e.pointerId); } catch (e1) {}
@@ -1698,7 +1731,7 @@ var BTSeqDraw = (function () {
       }
       if (d.rub) { paintOverlay(); return; }   // 지우개로 누른 자리에 지울 것이 없었다
       if (d.moved) { paintContent(); return; }
-      tapAt(toBase(e), d.from);
+      tapAt(toBase(e), d.from, d.fromWire);
     });
     svg.addEventListener('pointercancel', function (e) {
       if (!down || e.pointerId !== down.id) return;

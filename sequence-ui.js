@@ -190,7 +190,7 @@
     return 18;
   }
 
-  // 전원선(feed) 중 2극 차단기(장치에 pair: true)인 자리의 번호들. 이 접점은 N 세로선에도 같은 높이로 그린다
+  // 전원선(feed) 중 2극 차단기(장치에 pair: true)인 자리의 번호들. 이 접점은 N 선 위 같은 x 에도 그린다
   function pairFeed(feed, devices) {
     var out = [];
     (feed || []).forEach(function (c, i) {
@@ -207,6 +207,17 @@
     return w * fs;
   }
 
+  // 동그라미 안에 짧은 도면 기호(4글자 이하)가 든 부하는 옆에 같은 글자를 또 쓰지 않는다(그리기 판 tagInside 와 같게)
+  var TAG_IN_CIRCLE = { ctrl: 1, valve: 1, buzzer: 1, unit: 1 };
+  function tagInCircle(dev) {
+    return !!(dev && TAG_IN_CIRCLE[dev.kind] === 1 && typeof dev.tag === 'string' && dev.tag.length > 0 && dev.tag.length <= 4);
+  }
+
+  // 사다리 그림(정본 19절). R 은 위 가로선, N 은 아래 가로선(왼쪽 끝에 단자 동그라미).
+  // 공통 접점(feed)은 R 선 위에 왼쪽부터 가로로, 2극은 N 선 위 같은 x 에 거울 접점.
+  // 줄 하나 = 가지 하나: 공통 접점 오른쪽에서 R 선을 떠나 세로로 내려와 칸(접점, 위 → 아래) → 부하 → N 선.
+  // 세로 접점 · 부하 이름은 오른쪽에 쓴다. 나란한 칸(p)은 그 칸 오른쪽에 세로로, 부하는 모든 가지가 같은 높이(N 선 바로 위)에
+  // 옆으로 나란히(18.3 답 그림과 같은 규칙). 누름 자리 이름(c.줄.칸 · p.줄.칸p · f.번 · l.줄.번)은 세로 전원선 때와 같다.
   function drawLadder(svg, layout, devices, result, opts) {
     opts = opts || {};
     var res = result || null;
@@ -221,38 +232,102 @@
     var rungs = layout.rungs || [];
     var pairAt = {};
     pairFeed(feed, devices).forEach(function (i) { pairAt[i] = true; });
-    var pairCuts = [];   // 2극 접점의 cy: N 세로선을 이 자리에서 끊는다
 
     while (svg.firstChild) svg.removeChild(svg.firstChild);
 
-    var W = 150, FEEDH = 64, LOADGAP = 70, TOP = 30;
-    var L = 40;
-    var x0 = L + 34;
+    // 이름 폭(px 어림). 접점 = 이름(12px 굵게 → 13 으로 셈) · 접점 설명(11px) 중 긴 것
+    function cName(c) {
+      var pc = parseC(c);
+      if (!pc) return 0;
+      var d = devices[pc.dev] || {};
+      var cl = d.contactLabel && d.contactLabel[pc.k];
+      return Math.max(textW(shown(d, pc.dev), 13), cl ? textW(String(cl), 11) : 0);
+    }
+    // 부하 = 기호 오른쪽에 쓰는 이름 · 타이머 시간 · 「도는 중」 중 긴 것
+    function lName(id) {
+      var d = devices[id] || {};
+      var w = tagInCircle(d) ? 0 : textW(shown(d, id), 13);
+      if (d.kind === 'timer') w = Math.max(w, 75);
+      if (d.kind === 'motor') w = Math.max(w, 40);
+      return w;
+    }
+    // 고치는 판은 부품을 넣을 때마다 가지가 옆으로 밀리지 않게 그 판 부품 전체의 가장 긴 이름 폭을 모든 가지에 쓴다
+    var boardC = 0, boardL = 0;
+    if (edit) {
+      keys(devices).forEach(function (id) {
+        var d = devices[id] || {};
+        boardC = Math.max(boardC, textW(shown(d, id), 13));
+        keys(d.contactLabel).forEach(function (k) { boardC = Math.max(boardC, textW(String(d.contactLabel[k]), 11)); });
+        boardL = Math.max(boardL, lName(id));
+      });
+      boardC = Math.max(boardC, 72);
+      boardL = Math.max(boardL, 52);
+    }
+
+    // ── 치수(px) ──
+    var LX = 30, RY = 34;                         // 단자 점 x · R 선 높이
+    var SH = edit ? 104 : (probe ? 84 : 76);      // 칸 높이(고치는 판은 자물쇠 · 「＋ 나란히」 자리)
+    var SY0 = RY + 16;                            // 첫 칸 위 끝
+    var GAPR = edit ? 36 : 30;                    // 이름 끝에서 다음 가지까지(고치는 판은 누름 자리끼리 안 겹치게 조금 더)
+    var PMIN = 100;                               // 테스터 판: 점 왼쪽 딱지(78) + 옆 점 누름 자리(16) + 여유 6
+    var nF = feed.length;
+    var feedRoom = 0;
+    feed.forEach(function (c) { feedRoom = Math.max(feedRoom, cName(c)); });
+    if (edit) feedRoom = Math.max(feedRoom, boardC);
+    if (free) feedRoom = Math.max(feedRoom, textW('전원선 빈 자리', 11));
+    var FEEDW = Math.max(96, Math.ceil(feedRoom) + 28);
+    var feedX = LX + 24, feedEnd = feedX + nF * FEEDW;
+    function fxAt(i) { return feedX + i * FEEDW + FEEDW / 2; }
+    var X0 = nF ? feedEnd + 26 : LX + 40;
+    if (probe) X0 = Math.max(X0, nF ? feedEnd + 40 : 0, 96);
+
+    // 가지마다 폭 · 나란한 칸 거리 · 부하 자리
+    var cols = rungs.map(function (rung) {
+      var room = 0, roomP = 0, hasP = false;
+      rung.slots.forEach(function (s) {
+        room = Math.max(room, cName(s.c));
+        if (s.p) { hasP = true; roomP = Math.max(roomP, cName(s.p)); }
+      });
+      if (edit) { room = boardC; roomP = boardC; }
+      var poff = 52 + room;                       // 나란한 칸 x 거리(왼쪽 접점 이름 끝 + 34)
+      var w = hasP ? poff + 18 + roomP + GAPR : 18 + room + GAPR;
+      if (probe) w = Math.max(w, (hasP ? poff : 0) + PMIN);
+      var nL = rung.loads.length, lxs = [], off = 0, lastW = 0;
+      rung.loads.forEach(function (id) {
+        lxs.push(off);
+        lastW = edit ? boardL : lName(id);
+        var step = 60 + lastW;
+        if (probe) step = Math.max(step, PMIN + 8);
+        off += step;
+      });
+      if (nL) {
+        w = Math.max(w, lxs[nL - 1] + 30 + lastW + GAPR);
+        if (probe) w = Math.max(w, lxs[nL - 1] + PMIN);
+      }
+      var addLoad = !!free && nL > 0 && (free.maxLoads == null || nL < free.maxLoads);
+      var addX = nL ? lxs[nL - 1] + 70 + lastW : 0;  // 「＋ 부하」 가운데(마지막 부하 이름 끝 + 40)
+      if (addLoad) w = Math.max(w, addX + 38 + GAPR + 2);
+      if (free && !nL) w = Math.max(w, 30 + GAPR);
+      if (edit) w = Math.max(w, 120);
+      return { w: w, room: room, roomP: roomP, poff: poff, lxs: lxs, addLoad: addLoad, addX: addX };
+    });
+    var colX = [], xx = X0;
+    cols.forEach(function (c) { colX.push(xx); xx += c.w; });
+    var rEnd = colX.length ? colX[colX.length - 1] : Math.max(feedEnd, LX + 24);
+    var nEnd = LX + 24;
+    feed.forEach(function (c, i) { if (pairAt[i]) nEnd = Math.max(nEnd, fxAt(i) + 24); });
+    rungs.forEach(function (rung, ri) {
+      var nL = rung.loads.length;
+      if (nL) nEnd = Math.max(nEnd, colX[ri] + cols[ri].lxs[nL - 1]);
+      else if (free) nEnd = Math.max(nEnd, colX[ri]);
+    });
     var maxSlots = 0;
     rungs.forEach(function (r) { if (r.slots.length > maxSlots) maxSlots = r.slots.length; });
-    // 테스터를 쓰는 판은 간격을 넓힌다: 딱지(폭 66)가 옆 점의 딱지·세로 모선·윗 부하의 이름을 가리지 않게
-    var busX = x0 + maxSlots * W + (probe ? 50 : 18);
-    var lx = busX + (probe ? 110 : 66);
-    var Rx = lx + 84;
-    var svgW = Rx + 40;
-
-    // 줄 높이·위치
-    var rungTop = [], rungH = [];
-    var y = TOP + feed.length * FEEDH + (feed.length ? 14 : 4);
-    rungs.forEach(function (r) {
-      var anyP = r.slots.some(function (s) { return !!s.p; });
-      var slotH = anyP ? 182 : (edit ? 124 : 104);
-      var loadH = (r.loads.length - 1) * LOADGAP + 110;
-      if (free) loadH = (Math.max(r.loads.length, 1) - 1) * LOADGAP + 110;
-      var hh = Math.max(slotH, loadH);
-      rungTop.push(y); rungH.push(hh);
-      y += hh;
-    });
-    var lastR = rungs.length - 1;
-    var lastLoads = lastR >= 0 ? rungs[lastR].loads.length : 0;
-    if (free) lastLoads = Math.max(lastLoads, 1);
-    var railEnd = lastR >= 0 ? rungTop[lastR] + 34 + (lastLoads - 1) * LOADGAP + 40 : TOP + feed.length * FEEDH + 10;
-    var svgH = Math.max(y + 14, railEnd + 20);
+    var busY = SY0 + maxSlots * SH + (probe ? 26 : 14);   // 부하 모선 높이(테스터 판은 마지막 칸 출구 딱지와 부하 입구 딱지 사이를 띄운다)
+    var LY = busY + (probe ? 60 : 46);            // 부하 기호 가운데
+    var NY = LY + 50;                             // N 선 높이
+    var svgW = Math.max(xx, feedEnd + 20, nEnd + 20) + 6;
+    var svgH = NY + 22;
 
     svg.setAttribute('viewBox', '0 0 ' + svgW + ' ' + svgH);
     svg.setAttribute('width', svgW);
@@ -263,67 +338,66 @@
     svg.setAttribute('aria-label', '회로판');
 
     function wire(x1, y1, x2, y2, on) {
+      if (x1 === x2 && y1 === y2) return null;
       return el('line', { x1: x1, y1: y1, x2: x2, y2: y2, 'class': 'sq-w' + (on ? ' live' : '') }, svg);
     }
+    // 세 갈래(T자) 점
+    function dot(x, y) { el('circle', { cx: x, cy: y, r: 4, 'class': 'sq-draw-junc', 'aria-hidden': 'true' }, svg); }
+    function vContact(p, x, y, k, on) {
+      contactBars(el('g', { transform: 'translate(' + x + ',' + y + ') rotate(90)' }, p), 0, 0, k, on);
+    }
 
-    // 세로선 이름
-    el('text', { x: L, y: 14, 'text-anchor': 'middle', 'class': 'sq-sm sq-strong' }, svg, '전원');
-    el('text', { x: Rx, y: 14, 'text-anchor': 'middle', 'class': 'sq-sm sq-strong' }, svg, 'N');
-
-    // 왼쪽 세로선과 feed 접점
-    var railY0 = TOP;
+    // R 선과 공통 접점(가로)
+    var mirrorX = [];   // 2극 거울 접점 x: N 선을 이 자리에서 끊는다
     feed.forEach(function (c, i) {
-      var cy = TOP + i * FEEDH + FEEDH / 2;
+      var fx = fxAt(i);
+      var s0 = i === 0 ? LX : feedX + i * FEEDW, s1 = feedX + (i + 1) * FEEDW;
       if (free && !c) {
-        // 자유 판: 전원선 끝의 빈 자리
-        wire(L, cy - FEEDH / 2, L, cy - 14, false);
-        wire(L, cy + 14, L, cy + FEEDH / 2, false);
-        var gE = hitGroup(svg, 'f.' + i, '전원선 빈 자리. 부품을 고른 뒤 누르면 접점을 넣습니다', [L - 20, cy - 20, 128, 40], function (e) { free.onFeed(i, e); });
-        el('rect', { x: L - 20, y: cy - 14, width: 40, height: 28, rx: 4, 'class': 'sq-empty' }, gE);
-        el('text', { x: L + 28, y: cy + 4, 'class': 'sq-sm' }, gE, '전원선 빈 자리');
+        // 자유 판: 공통 접점 끝의 빈 자리
+        wire(s0, RY, fx - 20, RY, false);
+        wire(fx + 20, RY, s1, RY, false);
+        var gE = hitGroup(svg, 'f.' + i, '전원선 빈 자리. 부품을 고른 뒤 누르면 접점을 넣습니다', [fx - FEEDW / 2 + 4, RY - 22, FEEDW - 8, 64], function (e) { free.onFeed(i, e); });
+        el('rect', { x: fx - 20, y: RY - 14, width: 40, height: 28, rx: 4, 'class': 'sq-empty' }, gE);
+        el('text', { x: fx, y: RY + 32, 'text-anchor': 'middle', 'class': 'sq-sm' }, gE, '전원선 빈 자리');
         return;
       }
       var pc = parseC(c), dev = devices[pc.dev] || {};
       var fr = res && res.feed && res.feed[i];
-      wire(L, cy - FEEDH / 2, L, cy - 10, live && fr && fr.in);
-      wire(L, cy + 10, L, cy + FEEDH / 2, live && fr && fr.out);
+      var cl = dev.contactLabel && dev.contactLabel[pc.k];
+      wire(s0, RY, fx - 9, RY, live && fr && fr.in);
+      wire(fx + 9, RY, s1, RY, live && fr && fr.out);
       var fp = svg;
       var isPair = !!pairAt[i];
-      if (free) fp = hitGroup(svg, 'f.' + i, '전원선 ' + (dev.label || pc.dev) + ' ' + pc.k + '접점' + (isPair ? '. R · N 두 선을 같이 끊습니다' : '') + '. 부품을 고르고 누르면 바꾸고, 고른 것 없이 누르면 뺍니다', [L - 14, cy - FEEDH / 2 + 6, 190, FEEDH - 12], function (e) { free.onFeed(i, e); });
-      var g = el('g', { transform: 'translate(' + L + ',' + cy + ') rotate(90)' }, fp);
-      contactBars(g, 0, 0, pc.k, live && fr && fr.out);
-      el('text', { x: L + 22, y: cy - 1, 'class': 'sq-strong' }, fp, shown(dev, pc.dev));
-      var cl = dev.contactLabel && dev.contactLabel[pc.k];
-      if (cl) el('text', { x: L + 22, y: cy + 13, 'class': 'sq-sm' }, fp, cl);
+      if (free) fp = hitGroup(svg, 'f.' + i, '전원선 ' + (dev.label || pc.dev) + ' ' + pc.k + '접점' + (isPair ? '. R · N 두 선을 같이 끊습니다' : '') + '. 부품을 고르고 누르면 바꾸고, 고른 것 없이 누르면 뺍니다', [fx - FEEDW / 2 + 4, RY - 22, FEEDW - 8, cl ? 76 : 62], function (e) { free.onFeed(i, e); });
+      contactBars(fp, fx, RY, pc.k, live && fr && fr.out);
+      el('text', { x: fx, y: RY + 32, 'text-anchor': 'middle', 'class': 'sq-strong' }, fp, shown(dev, pc.dev));
+      if (cl) el('text', { x: fx, y: RY + 46, 'text-anchor': 'middle', 'class': 'sq-sm' }, fp, cl);
       if (isPair) {
-        // 오른쪽 N 선의 같은 접점(꾸밈) + 한 손잡이 표시 점선
-        pairCuts.push(cy);
-        var gN = el('g', { transform: 'translate(' + Rx + ',' + cy + ') rotate(90)', 'aria-hidden': 'true' }, svg);
-        contactBars(gN, 0, 0, pc.k, false);   // N 세로선은 「전기가 와 있음」(주황)으로 칠하지 않는다 — 거울 접점도 같게
-        var tw = Math.max(textW(shown(dev, pc.dev), 13), cl ? textW(cl, 11) : 0);
-        var dx1 = L + 22 + tw + 10, dx2 = Rx - 16;
-        if (dx1 < dx2 - 6) el('line', { x1: dx1, y1: cy, x2: dx2, y2: cy, 'class': 'sq-w', style: 'stroke-dasharray:4 4', 'aria-hidden': 'true' }, svg);
+        // N 선 위 같은 x 의 같은 접점(꾸밈) + 한 손잡이 표시 점선
+        mirrorX.push(fx);
+        var gN = el('g', { 'aria-hidden': 'true' }, svg);
+        contactBars(gN, fx, NY, pc.k, false);   // N 선은 「전기가 와 있음」(주황)으로 칠하지 않는다 — 거울 접점도 같게
+        var dy1 = RY + (cl ? 54 : 40), dy2 = NY - 18;
+        if (dy1 < dy2 - 6) el('line', { x1: fx, y1: dy1, x2: fx, y2: dy2, 'class': 'sq-w', style: 'stroke-dasharray:4 4', 'aria-hidden': 'true' }, svg);
       }
     });
-    var feedBottom = TOP + feed.length * FEEDH;
-    if (!feed.length) wire(L, railY0, L, railEnd, live && res.rail);
-    else wire(L, feedBottom, L, railEnd, live && res.rail);
-    var ry = railY0;
-    pairCuts.forEach(function (cy) {
-      wire(Rx, ry, Rx, cy - 10, false);
-      ry = cy + 10;
-    });
-    wire(Rx, ry, Rx, railEnd, false);
+    var rStart = nF ? feedEnd : LX;
+    if (rEnd > rStart) wire(rStart, RY, rEnd, RY, live && res.rail);
+    // N 선(거울 접점 자리에서 끊는다)
+    var nx = LX;
+    mirrorX.forEach(function (mx) { wire(nx, NY, mx - 9, NY, false); nx = mx + 9; });
+    if (nEnd > nx) wire(nx, NY, nEnd, NY, false);
 
-    // 줄
+    // 가지
     rungs.forEach(function (rung, ri) {
-      var yc = rungTop[ri] + 34;
+      var bx = colX[ri], col = cols[ri];
       var rs = res && res.rungs && res.rungs[ri];
       var n = rung.slots.length;
-      wire(L, yc, x0, yc, live && res.rail);
+      wire(bx, RY, bx, SY0, live && res.rail);
+      if (bx < rEnd) dot(bx, RY);
 
       rung.slots.forEach(function (slot, si) {
-        var slotX = x0 + si * W, cx = slotX + W / 2;
+        var top = SY0 + si * SH, cy = top + SH / 2, bot = top + SH;
         var rsl = rs && rs.slots && rs.slots[si];
         var inL = !!(live && rsl && rsl.in);
         var outL = !!(live && rsl && rsl.out);
@@ -332,172 +406,186 @@
         var pc = parseC(slot.c), pp = parseC(slot.p);
         var dev = pc ? (devices[pc.dev] || {}) : null;
         var keyC = ri + '.' + si, keyP = ri + '.' + si + 'p';
+        var px = bx + col.poff;
 
-        // 가로선
+        // 세로선
         if (pc) {
-          wire(slotX, yc, cx - 9, yc, inL);
-          wire(cx + 9, yc, slotX + W - 6, yc, cPass);
-          wire(slotX + W - 6, yc, slotX + W, yc, outL);
+          wire(bx, top, bx, cy - 9, inL);
+          wire(bx, cy + 9, bx, bot - 6, cPass);
+          wire(bx, bot - 6, bx, bot, outL);
         } else {
-          wire(slotX, yc, slotX + 6, yc, inL);
-          wire(slotX + 6, yc, slotX + W - 6, yc, cPass);
-          wire(slotX + W - 6, yc, slotX + W, yc, outL);
+          wire(bx, top, bx, top + 6, inL);
+          wire(bx, top + 6, bx, bot - 6, cPass);
+          wire(bx, bot - 6, bx, bot, outL);
         }
 
-        // 칸(c)
-        var rectC = [slotX + 22, yc - 26, W - 44, 52];
+        // 칸(c): 접점은 세로, 이름은 오른쪽
         var gC;
         if (edit) {
           var lockC = !!locked[keyC];
           var labC = '줄 ' + (ri + 1) + ' 칸 ' + (si + 1) + ': ' + (pc ? ((dev.label || pc.dev) + ' ' + pc.k + '접점' + (lockC ? ', 고정됨' : (free ? '. 부품을 고르고 누르면 바꾸고, 고른 것 없이 누르면 뺍니다' : '. 누르면 뺍니다'))) : '빈 칸. 부품을 고른 뒤 누르면 넣습니다');
-          gC = hitGroup(svg, 'c.' + keyC, labC, rectC, function (e) { if (opts.onSlot) opts.onSlot(ri, si, 'c', e); });
+          gC = hitGroup(svg, 'c.' + keyC, labC, [bx - 26, cy - 30, 48 + col.room, 52], function (e) { if (opts.onSlot) opts.onSlot(ri, si, 'c', e); });
         } else {
           gC = el('g', null, svg);
         }
         if (pc) {
-          contactBars(gC, cx, yc, pc.k, cPass);
-          el('text', { x: cx, y: yc + 32, 'text-anchor': 'middle' }, gC, shown(dev, pc.dev));
+          vContact(gC, bx, cy, pc.k, cPass);
+          el('text', { x: bx + 18, y: cy - 1 }, gC, shown(dev, pc.dev));
           var cl = dev.contactLabel && dev.contactLabel[pc.k];
-          if (cl) el('text', { x: cx, y: yc + 46, 'text-anchor': 'middle', 'class': 'sq-sm' }, gC, cl);
+          if (cl) el('text', { x: bx + 18, y: cy + 13, 'class': 'sq-sm' }, gC, cl);
         } else if (edit) {
-          el('rect', { x: cx - 36, y: yc - 20, width: 72, height: 40, rx: 4, 'class': 'sq-empty' }, gC);
-          el('text', { x: cx, y: yc + 4, 'text-anchor': 'middle', 'class': 'sq-sm' }, gC, '빈 칸');
+          el('rect', { x: bx - 26, y: cy - 18, width: 52, height: 36, rx: 4, 'class': 'sq-empty' }, gC);
+          el('text', { x: bx, y: cy + 4, 'text-anchor': 'middle', 'class': 'sq-sm' }, gC, '빈 칸');
         }
-        if (edit && locked[keyC]) drawLock(svg, slotX + W - 26, yc - 32);
+        if (edit && locked[keyC]) drawLock(svg, bx + 18, cy - 40);
 
-        // 나란히 칸(p)
-        var pY = yc + 86;
+        // 나란한 칸(p): 그 칸 오른쪽에 세로로, 위 · 아래를 가로선으로 잇는다
         if (slot.p) {
-          wire(slotX + 4, yc, slotX + 4, pY, inL);
-          wire(slotX + 4, pY, cx - 9, pY, inL);
-          wire(cx + 9, pY, slotX + W - 4, pY, pPass);
-          wire(slotX + W - 4, pY, slotX + W - 4, yc, pPass);
+          wire(bx, top + 4, px, top + 4, inL);
+          wire(px, top + 4, px, cy - 9, inL);
+          wire(px, cy + 9, px, bot - 4, pPass);
+          wire(px, bot - 4, bx, bot - 4, pPass);
+          dot(bx, top + 4);
+          dot(bx, bot - 4);
           var devP = devices[pp.dev] || {};
           var gP;
           if (edit) {
             var lockP = !!locked[keyP];
             var labP = '줄 ' + (ri + 1) + ' 칸 ' + (si + 1) + ' 나란히: ' + (devP.label || pp.dev) + ' ' + pp.k + '접점' + (lockP ? ', 고정됨' : (free ? '. 부품을 고르고 누르면 바꾸고, 고른 것 없이 누르면 뺍니다' : '. 누르면 뺍니다'));
-            gP = hitGroup(svg, 'p.' + keyP, labP, [slotX + 22, pY - 24, W - 44, 48], function (e) { if (opts.onSlot) opts.onSlot(ri, si, 'p', e); });
+            gP = hitGroup(svg, 'p.' + keyP, labP, [px - 26, cy - 30, 48 + col.roomP, 52], function (e) { if (opts.onSlot) opts.onSlot(ri, si, 'p', e); });
           } else {
             gP = el('g', null, svg);
           }
-          contactBars(gP, cx, pY, pp.k, pPass);
-          el('text', { x: cx, y: pY + 30, 'text-anchor': 'middle' }, gP, shown(devP, pp.dev));
+          vContact(gP, px, cy, pp.k, pPass);
+          el('text', { x: px + 18, y: cy - 1 }, gP, shown(devP, pp.dev));
           var clP = devP.contactLabel && devP.contactLabel[pp.k];
-          if (clP) el('text', { x: cx, y: pY + 44, 'text-anchor': 'middle', 'class': 'sq-sm' }, gP, clP);
-          if (edit && locked[keyP]) drawLock(svg, slotX + W - 26, pY - 30);
+          if (clP) el('text', { x: px + 18, y: cy + 13, 'class': 'sq-sm' }, gP, clP);
+          if (edit && locked[keyP]) drawLock(svg, px + 18, cy - 40);
         } else if (edit && !locked[keyP] && !(free && !slot.c)) {   // 자유 판의 빈 칸에는 나란히 자리를 그리지 않는다
-          var gA = hitGroup(svg, 'p.' + keyP, '줄 ' + (ri + 1) + ' 칸 ' + (si + 1) + ' 아래에 나란히 칸 넣기', [cx - 38, yc + 56, 76, 26], function (e) { if (opts.onSlot) opts.onSlot(ri, si, 'p', e); });
-          el('rect', { x: cx - 36, y: yc + 58, width: 72, height: 22, rx: 4, 'class': 'sq-addbtn' }, gA);
-          el('text', { x: cx, y: yc + 73, 'text-anchor': 'middle', 'class': 'sq-sm' }, gA, '＋ 나란히');
+          var gA = hitGroup(svg, 'p.' + keyP, '줄 ' + (ri + 1) + ' 칸 ' + (si + 1) + ' 옆에 나란히 칸 넣기', [bx + 12, cy + 22, 76, 26], function (e) { if (opts.onSlot) opts.onSlot(ri, si, 'p', e); });
+          el('rect', { x: bx + 14, y: cy + 24, width: 72, height: 22, rx: 4, 'class': 'sq-addbtn' }, gA);
+          el('text', { x: bx + 50, y: cy + 39, 'text-anchor': 'middle', 'class': 'sq-sm' }, gA, '＋ 나란히');
         }
       });
 
-      // 줄 끝 → 부하 모선
+      // 가지 끝 → 부하 모선 → 부하(세로) → N 선
       var endLive = !!(live && (n ? (rs && rs.out) : res.rail));
-      wire(x0 + n * W, yc, busX, yc, endLive);
+      wire(bx, SY0 + n * SH, bx, busY, endLive);
       var nL = rung.loads.length;
-      if (nL > 1) wire(busX, yc, busX, yc + (nL - 1) * LOADGAP, endLive);
+      if (nL > 1) {
+        wire(bx, busY, bx + col.lxs[nL - 1], busY, endLive);
+        for (var jd = 0; jd < nL - 1; jd++) dot(bx + col.lxs[jd], busY);
+      }
 
       rung.loads.forEach(function (id, j) {
-        var ly = yc + j * LOADGAP;
+        var lx = bx + col.lxs[j];
         var dev = devices[id] || {};
         var powered = !!(res && res.powered && res.powered[id]);
         var on = !!(res && res.on && res.on[id]);
         var hw = loadHalfW(dev.kind);
-        wire(busX, ly, lx - hw, ly, live && powered);
-        wire(lx + hw, ly, Rx, ly, live && powered);
+        wire(lx, busY, lx, LY - hw, live && powered);
+        wire(lx, LY + hw, lx, NY, live && powered);
+        if (lx < nEnd) dot(lx, NY);
+        var lw = edit ? boardL : lName(id);
         var lp = svg;
-        if (free) lp = hitGroup(svg, 'l.' + ri + '.' + j, (dev.label || id) + ' 부하. 부품을 고르고 누르면 바꾸고, 고른 것 없이 누르면 뺍니다', [lx - 40, ly - 22, 80, 62], function (e) { free.onLoad(ri, j, e); });
-        loadSym(lp, lx, ly, dev, id, on);
-        el('text', { x: lx, y: ly + 34, 'text-anchor': 'middle' }, lp, shown(dev, id));
-        var ty = ly + 48;
+        if (free) lp = hitGroup(svg, 'l.' + ri + '.' + j, (dev.label || id) + ' 부하. 부품을 고르고 누르면 바꾸고, 고른 것 없이 누르면 뺍니다', [lx - 28, LY - 28, 34 + hw + lw, 56], function (e) { free.onLoad(ri, j, e); });
+        // 히터는 세로선 위에 세로로 눕힌다(동그라미 기호는 그대로)
+        loadSym(dev.kind === 'heater' ? el('g', { transform: 'rotate(90 ' + lx + ' ' + LY + ')' }, lp) : lp, lx, LY, dev, id, on);
+        var tx = lx + hw + 6, ty = LY + 4;
+        if (!tagInCircle(dev)) { el('text', { x: tx, y: ty }, lp, shown(dev, id)); ty += 14; }
         if (res && res.timers && res.timers[id]) {
           var t = res.timers[id];
-          el('text', { x: lx, y: ty, 'text-anchor': 'middle', 'class': 'sq-sm sq-strong' }, svg, fmt1(t.elapsed) + ' / ' + t.delay + '초');
+          el('text', { x: tx, y: ty, 'class': 'sq-sm sq-strong' }, svg, fmt1(t.elapsed) + ' / ' + t.delay + '초');
           ty += 14;
         }
-        if (on && dev.kind === 'motor') el('text', { x: lx, y: ty, 'text-anchor': 'middle', 'class': 'sq-onlabel' }, svg, '도는 중');
-        if (probe) drawProbe(busX + 34, ly, 'l.' + id, powered, (dev.label || id) + ' 입구');
+        if (on && dev.kind === 'motor') el('text', { x: tx, y: ty, 'class': 'sq-onlabel' }, svg, '도는 중');
+        if (probe) drawProbe(lx, busY + 20, 'l.' + id, powered, (dev.label || id) + ' 입구');
       });
 
       if (free) {
         if (!nL) {
-          // 부하 자리(부하가 없는 줄)
-          wire(busX, yc, lx - 30, yc, false);
-          wire(lx + 30, yc, Rx, yc, false);
-          var gS = hitGroup(svg, 'l.' + ri + '.-1', '줄 ' + (ri + 1) + ' 부하 자리. 램프 · 히터 · 모터 · 코일을 고른 뒤 누르면 넣습니다', [lx - 36, yc - 24, 72, 48], function (e) { free.onLoad(ri, -1, e); });
-          el('rect', { x: lx - 30, y: yc - 20, width: 60, height: 40, rx: 4, 'class': 'sq-empty' }, gS);
-          el('text', { x: lx, y: yc + 4, 'text-anchor': 'middle', 'class': 'sq-sm' }, gS, '부하 자리');
-        } else if (free.maxLoads == null || nL < free.maxLoads) {
-          // 마지막 부하 아래의 「＋ 부하」
-          var ay = yc + (nL - 1) * LOADGAP + 42;
-          var gAL = hitGroup(svg, 'l.' + ri + '.-1', '줄 ' + (ri + 1) + ' 부하 더하기. 램프 · 히터 · 모터 · 코일을 고른 뒤 누르면 넣습니다', [lx - 38, ay - 2, 76, 26], function (e) { free.onLoad(ri, -1, e); });
-          el('rect', { x: lx - 36, y: ay, width: 72, height: 22, rx: 4, 'class': 'sq-addbtn' }, gAL);
-          el('text', { x: lx, y: ay + 15, 'text-anchor': 'middle', 'class': 'sq-sm' }, gAL, '＋ 부하');
+          // 부하 자리(부하가 없는 가지)
+          wire(bx, busY, bx, LY - 20, false);
+          wire(bx, LY + 20, bx, NY, false);
+          if (bx < nEnd) dot(bx, NY);
+          var gS = hitGroup(svg, 'l.' + ri + '.-1', '줄 ' + (ri + 1) + ' 부하 자리. 램프 · 히터 · 모터 · 코일을 고른 뒤 누르면 넣습니다', [bx - 34, LY - 24, 68, 48], function (e) { free.onLoad(ri, -1, e); });
+          el('rect', { x: bx - 30, y: LY - 20, width: 60, height: 40, rx: 4, 'class': 'sq-empty' }, gS);
+          el('text', { x: bx, y: LY + 4, 'text-anchor': 'middle', 'class': 'sq-sm' }, gS, '부하 자리');
+        } else if (col.addLoad) {
+          // 마지막 부하 오른쪽의 「＋ 부하」
+          var ax = bx + col.addX;
+          var gAL = hitGroup(svg, 'l.' + ri + '.-1', '줄 ' + (ri + 1) + ' 부하 더하기. 램프 · 히터 · 모터 · 코일을 고른 뒤 누르면 넣습니다', [ax - 38, LY - 13, 76, 26], function (e) { free.onLoad(ri, -1, e); });
+          el('rect', { x: ax - 36, y: LY - 11, width: 72, height: 22, rx: 4, 'class': 'sq-addbtn' }, gAL);
+          el('text', { x: ax, y: LY + 4, 'text-anchor': 'middle', 'class': 'sq-sm' }, gAL, '＋ 부하');
         }
       }
 
       if (probe) {
         rung.slots.forEach(function (slot, si) {
           var rsl = rs && rs.slots && rs.slots[si];
-          drawProbe(x0 + (si + 1) * W, yc, 's.' + ri + '.' + si, !!(rsl && rsl.out), '줄 ' + (ri + 1) + ' 칸 ' + (si + 1) + ' 출구');
+          drawProbe(bx, SY0 + (si + 1) * SH, 's.' + ri + '.' + si, !!(rsl && rsl.out), '줄 ' + (ri + 1) + ' 칸 ' + (si + 1) + ' 출구');
         });
       }
     });
 
-    // 전기 흐름: 출력이 나가 켜진 부하가 있는 줄만. 전원(왼쪽) → 칸 → 켜진 부하 → N(오른쪽)
+    // 전기 흐름: 출력이 나가 켜진 부하가 있는 가지만. R 단자 → R 선 → 가지(위 → 아래) → 켜진 부하 → N 선 → N 단자
     if (live && opts.flow !== false) {
       var fsegs = [];
       var fl = function (x1, y1, x2, y2) { if (x1 !== x2 || y1 !== y2) fsegs.push([x1, y1, x2, y2]); };
-      var lowRail = -1, lowN = -1;
+      var farR = -1, farN = -1;
       rungs.forEach(function (rung, ri) {
-        var yc = rungTop[ri] + 34;
+        var bx = colX[ri], col = cols[ri];
         var rs = res.rungs && res.rungs[ri];
         var n = rung.slots.length;
         if (!(n ? (rs && rs.out) : res.rail)) return;
         var onJ = [];
         rung.loads.forEach(function (id, j) { if (res.on && res.on[id]) onJ.push(j); });
         if (!onJ.length) return;
-        lowRail = Math.max(lowRail, yc);
-        fl(L, yc, x0, yc);
+        farR = Math.max(farR, bx);
+        fl(bx, RY, bx, SY0);
         rung.slots.forEach(function (slot, si) {
-          var slotX = x0 + si * W, pY = yc + 86;
+          var top = SY0 + si * SH, bot = top + SH, px = bx + col.poff;
           var rsl = rs && rs.slots && rs.slots[si];
           var cF = !!(rsl && rsl.in && (!slot.c || (rsl.c && rsl.c.closed)));
           var pF = !!(rsl && rsl.in && slot.p && rsl.p && rsl.p.closed);
-          if (cF) fl(slotX, yc, slotX + W, yc);
-          else { fl(slotX, yc, slotX + 4, yc); fl(slotX + W - 4, yc, slotX + W, yc); }
+          if (cF) fl(bx, top, bx, bot);
+          else { fl(bx, top, bx, top + 4); fl(bx, bot - 4, bx, bot); }
           if (pF) {
-            fl(slotX + 4, yc, slotX + 4, pY);
-            fl(slotX + 4, pY, slotX + W - 4, pY);
-            fl(slotX + W - 4, pY, slotX + W - 4, yc);
+            fl(bx, top + 4, px, top + 4);
+            fl(px, top + 4, px, bot - 4);
+            fl(px, bot - 4, bx, bot - 4);
           }
         });
-        fl(x0 + n * W, yc, busX, yc);
+        fl(bx, SY0 + n * SH, bx, busY);
         var lastJ = onJ[onJ.length - 1];
-        if (lastJ > 0) fl(busX, yc, busX, yc + lastJ * LOADGAP);
+        if (lastJ > 0) fl(bx, busY, bx + col.lxs[lastJ], busY);
         onJ.forEach(function (j) {
-          var ly = yc + j * LOADGAP;
-          var dk = (devices[rung.loads[j]] || {}).kind;
-          var hw = loadHalfW(dk);   // 부하 기호 안은 비워 이름이 보이게
-          fl(busX, ly, lx - hw, ly);
-          fl(lx + hw, ly, Rx, ly);
-          if (ly > lowN) lowN = ly;
+          var lx = bx + col.lxs[j];
+          var hw = loadHalfW((devices[rung.loads[j]] || {}).kind);   // 부하 기호 안은 비워 이름이 보이게
+          fl(lx, busY, lx, LY - hw);
+          fl(lx, LY + hw, lx, NY);
+          if (lx > farN) farN = lx;
         });
       });
-      if (lowRail >= 0) {
-        fl(L, railY0, L, lowRail);   // 전원에서 내려와 전원선 접점을 지나 흐르는 줄까지
-        fl(Rx, lowN, Rx, railY0);    // 부하에서 N 으로
+      if (farR >= 0) {
+        fl(LX, RY, farR, RY);   // R 단자에서 공통 접점을 지나 흐르는 가장 먼 가지까지
+        fl(farN, NY, LX, NY);   // 부하에서 N 단자로
         var fg = el('g', { 'class': 'sq-flowg', 'aria-hidden': 'true' }, svg);
         fsegs.forEach(function (s) { flowLine(fg, s[0], s[1], s[2], s[3]); });
       }
     }
 
+    // 전원 단자(그리기 판과 같은 모양): 점 + 왼쪽 글자
+    [['R', RY], ['N', NY]].forEach(function (t) {
+      el('circle', { cx: LX, cy: t[1], r: 6.5, 'class': 'sq-draw-term' + (live ? (t[0] === 'N' ? ' nu' : ' ph') : ''), 'aria-hidden': 'true' }, svg);
+      el('text', { x: LX - 11, y: t[1] + 5, 'text-anchor': 'end', 'class': 'sq-draw-termtxt' }, svg, t[0]);
+    });
+
     function drawLock(p, x, yy) {
       el('rect', { x: x, y: yy + 6, width: 12, height: 9, rx: 1, 'class': 'sq-sym', style: 'fill:#fff;stroke-width:1.5' }, p);
       el('path', { d: 'M' + (x + 2.5) + ' ' + (yy + 6) + ' v-3 a3.5 3.5 0 0 1 7 0 v3', 'class': 'sq-sym', style: 'stroke-width:1.5' }, p);
     }
+    // 테스터 점. 「전기 있음 / 없음」 딱지는 점 왼쪽(오른쪽은 나란한 칸 연결선 · 이름 자리)
     function drawProbe(px, py, key, value, name) {
       var g = hitGroup(svg, key, '테스터 ' + name + '. 누르면 전기가 있는지 잽니다', [px - 16, py - 16, 32, 32], function (e) {
         if (opts.onProbe) opts.onProbe(key, value, e);
@@ -506,8 +594,8 @@
       if (Object.prototype.hasOwnProperty.call(tags, key)) {
         var on = !!tags[key];
         var txt = on ? '전기 있음' : '전기 없음';
-        el('rect', { x: px - 33, y: py - 38, width: 66, height: 20, rx: 3, 'class': on ? 'sq-tag-on' : 'sq-tag-off' }, svg);
-        el('text', { x: px, y: py - 24, 'text-anchor': 'middle', 'class': 'sq-sm ' + (on ? 'sq-tagtxt-on' : 'sq-tagtxt-off') }, svg, txt);
+        el('rect', { x: px - 78, y: py - 10, width: 66, height: 20, rx: 3, 'class': on ? 'sq-tag-on' : 'sq-tag-off' }, svg);
+        el('text', { x: px - 45, y: py + 4, 'text-anchor': 'middle', 'class': 'sq-sm ' + (on ? 'sq-tagtxt-on' : 'sq-tagtxt-off') }, svg, txt);
       }
     }
 

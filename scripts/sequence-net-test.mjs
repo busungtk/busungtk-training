@@ -947,11 +947,13 @@ for (const m of D.missions) {
   const squeezed = JSON.parse(JSON.stringify(DD.basic(D.missions.find(m => m.id === 'm8')).model));
   squeezed.parts.forEach(p => { if (p.x >= 4) p.x -= 3; });
   t('겹침 시험: 가지를 이름 폭보다 좁게 붙인 그림은 겹침으로 잡힌다', labelOverlaps(squeezed, DD.basic(D.missions.find(m => m.id === 'm8')).devices).length > 0);
-  // 그리기 판 문장(정본 18.3): 「왼쪽 세로선(전원선)」은 「위쪽 R 전원선」으로, 빈칸 넣기 문장(원본 checks)은 그대로
+  // 문장(정본 19.3): 빈칸 넣기 · 그리기 판 모두 「위쪽 R 전원선」. 「왼쪽 세로선」은 어디에도 없다
   const eqT = DD.equip(bm);
   const fails = eqT.task.checks.map(c => c.fail || '');
-  t('보온배식대: 그리기 문장은 「위쪽 R 전원선」 · 「왼쪽 세로선」이 남지 않고, 빈칸 넣기 원본 문장은 그대로', fails.every(f => !f.includes('왼쪽 세로선')) && new Set(fails.filter(f => f.includes('위쪽 R 전원선'))).size === 4 &&
-    new Set(bm.build.checks.map(c => c.fail || '').filter(f => f.includes('왼쪽 세로선(전원선)'))).size === 4 && fails.includes('차단기가 내려가 있는데 전원램프가 켜져 있습니다. 차단기는 위쪽 R 전원선에 넣으세요.'));
+  t('보온배식대: 그리기 · 빈칸 넣기 문장 모두 「위쪽 R 전원선」 · 「왼쪽 세로선」이 남지 않는다', fails.every(f => !f.includes('왼쪽 세로선')) && new Set(fails.filter(f => f.includes('위쪽 R 전원선'))).size === 4 &&
+    bm.build.checks.every(c => !(c.fail || '').includes('왼쪽 세로선')) && new Set(bm.build.checks.map(c => c.fail || '').filter(f => f.includes('위쪽 R 전원선'))).size === 4 && fails.includes('차단기가 내려가 있는데 전원램프가 켜져 있습니다. 차단기는 위쪽 R 전원선에 넣으세요.'));
+  t('보온배식대: 그리기 checks = 빈칸 넣기 checks 그대로(같은 순서) + 끝에 isolate 1개', eqT.task.checks.length === bm.build.checks.length + 1 &&
+    bm.build.checks.every((c, i) => eqT.task.checks[i] === c) && Array.isArray(eqT.task.checks[eqT.task.checks.length - 1].isolate));
   // 보온배식대: 모범 그림이 isolate 검사까지 통과 · N 쪽(또는 R 쪽)만 선으로 바꾼 그림은 isolate 문장으로 떨어짐
   const eq = DD.equip(bm);
   const wireOf = (p) => p.d === 'v' ? p.x + ',' + p.y + ',' + p.x + ',' + (p.y + 1) : p.x + ',' + p.y + ',' + (p.x + 1) + ',' + p.y;

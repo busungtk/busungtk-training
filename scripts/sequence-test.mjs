@@ -241,7 +241,7 @@ t('runChecks 와 runLayoutChecks 가 같은 결과(기존 과제 m4 모범 답)'
 // 틀린 판 8가지 — 처음 떨어지는 번호와 정본 fail 문장
 const F = {
   glOff: '차단기와 스위치가 켜져 있는데 전원램프가 안 켜집니다. 전원램프를 판에 넣었는지, 그 줄에 다른 접점이 들어 있지 않은지 보세요.',
-  glElb: '차단기가 내려가 있는데 전원램프가 켜져 있습니다. 차단기는 왼쪽 세로선(전원선)에 넣으세요.',
+  glElb: '차단기가 내려가 있는데 전원램프가 켜져 있습니다. 차단기는 위쪽 R 전원선에 넣으세요.',
   heatOff: '차단기와 스위치가 켜져 있고, 물이 있고, 설정 온도 아래인데 히터가 안 켜집니다. 히터 2개가 모두 판에 있는지, 접점의 a · b 를 바르게 골랐는지 보세요.',
   heatWater: '수조에 물이 없는데 히터가 켜집니다. 이대로면 히터가 탑니다. 플로트 스위치 접점이 히터 줄에 직렬로 들어 있는지, a · b 를 바르게 골랐는지 보세요.',
   rl: '작동램프는 히터에 전기가 가는 동안만 켜져야 합니다. 히터와 같은 줄 끝에 나란히 붙이세요.',
@@ -604,11 +604,11 @@ for (const w of D.walkin) {
     });
   }
   t('explain ' + w.id + ': 모든 부하 · 모든 상태(' + count + '가지)에 까닭 문장이 걸리고 마지막 대비 문장으로 새지 않는다', count > 0 && unmatched === 0 && empty === 0);
-  t('explain ' + w.id + ': draw 형식에서는 「왼쪽 세로선(전원선)」이 없다', (() => {
+  t('explain ' + w.id + ': 빈칸 넣기는 「위쪽 R 전원선」, draw 형식은 「전원 단자 바로 뒤」(정본 19.3)', (() => {
     const v = grayV(w, task.inputs, 0); v.NFB = false;
     const id = w.stages[0].loads[0];
     const a = w.stages[0].explain(id, false, v, 'grid'), b = w.stages[0].explain(id, false, v, 'draw');
-    return a.indexOf('왼쪽 세로선(전원선)') !== -1 && b.indexOf('왼쪽 세로선') === -1 && b.indexOf('전원 단자 바로 뒤') !== -1;
+    return a.indexOf('위쪽 R 전원선') !== -1 && (a + b).indexOf('왼쪽 세로선') === -1 && b.indexOf('전원 단자 바로 뒤') !== -1;
   })());
 }
 
@@ -667,6 +667,17 @@ for (const w of D.walkin) {
   const r2 = S.runTable(stageTask(w2, 2, null), w2.layout);
   console.log('runTable 시간: 청솔 3단계(4,096가지) ' + (Number(process.hrtime.bigint() - t1) / 1e6).toFixed(0) + 'ms');
   t('채점: 청솔 3단계 모범 판 통과', r2.pass === true);
+}
+
+// (문장) 사다리 그림이 가로 전원선으로 바뀐 뒤(정본 19.3) 옛 낱말이 화면 파일 어디에도 남지 않는다 — 함수 안 문장까지 보려고 원문을 읽는다
+{
+  const fs = require('node:fs');
+  const root = new URL('../', import.meta.url);
+  const files = fs.readdirSync(root).filter(f => /^sequence.*\.(js|html|css)$/.test(f));
+  const OLD = ['왼쪽 세로선', '세로선(전원선)', '그림 양쪽', '칸 아래에 나란히'];
+  const hits = [];
+  files.forEach(f => { const src = fs.readFileSync(new URL(f, root), 'utf8'); OLD.forEach(w => { if (src.includes(w)) hits.push(f + ':' + w); }); });
+  t('문장: 화면 파일 ' + files.length + '개에 옛 낱말(왼쪽 세로선 · 세로선(전원선) · 그림 양쪽 · 칸 아래에 나란히)이 없다' + (hits.length ? ' — ' + hits.join(', ') : ''), files.length >= 8 && hits.length === 0);
 }
 
 console.log(pass + '/' + total + ' 통과');

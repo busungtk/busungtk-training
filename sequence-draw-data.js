@@ -79,13 +79,11 @@
   function equip(eq) {
     var b = eq.build;
     var devices = clone(eq.devices), env = clone(eq.env || {}), envLabels = clone(eq.envLabels || {});
-    // 누전차단기는 R · N 을 같이 끊는 2극: pair 가 있는 접점은 오른쪽(N) 세로줄에도 하나 더 놓는다
+    // 누전차단기는 R · N 을 같이 끊는 2극: pair 가 있는 접점은 아래쪽 N 선에도 하나 더 놓는다
     var feedN = (eq.layout.feed || []).filter(function (c) { var d = devices[splitC(c).dev]; return d && d.pair; });
     // 끊어짐 검사: 스위치를 켜고 누전차단기를 내리면 어느 부하도 단자에 닿지 않아야 한다(한 극만 끊은 그림을 거른다). 원본 checks 는 빈칸 넣기도 쓰므로 바꾸지 않는다.
-    // 그리기 판의 문장: 빈칸 넣기의 「왼쪽 세로선(전원선)」은 그리기에서 「위쪽 R 전원선」이다(정본 18.3)
-    var checks = (b.checks || []).map(function (c) {
-      return typeof c.fail === 'string' ? merge(c, { fail: c.fail.replace('왼쪽 세로선(전원선)', '위쪽 R 전원선') }) : c;
-    }).concat([{
+    // 문장은 빈칸 넣기 사다리도 「위쪽 R 전원선」이라 그대로 쓴다(정본 19.3)
+    var checks = (b.checks || []).concat([{
       'do': [['on', 'SW'], ['off', 'ELB']], expect: {}, isolate: ['GL', 'H1', 'H2', 'RL'],
       fail: '누전차단기를 내려도 전기가 이어진 부하가 있습니다. 누전차단기는 R · N 두 선을 같이 끊습니다. R 쪽과 N 쪽에 누전차단기 접점을 하나씩 넣으세요.'
     }]);

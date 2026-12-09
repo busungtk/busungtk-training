@@ -516,7 +516,7 @@ var BTSeqBuild = (function () {
     var sel = null, mode = 'edit', panel = null;
     var host = cfg.host;
 
-    h('p', 'sq-freenote', host, '왼쪽 세로선(전원선)에 넣은 접점은 모든 줄에 걸립니다.');
+    h('p', 'sq-freenote', host, '위쪽 R 전원선에 넣은 접점은 모든 줄에 걸립니다.');
     var wrap = h('div', 'sq-boardwrap', host);
     var svg = el('svg', { 'class': 'sq-svg' }, wrap);
     var btns = h('div', 'sq-btns', host);
